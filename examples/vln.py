@@ -3,7 +3,7 @@
 import argparse
 from io import BytesIO
 
-from vlm_gateway import OpenAI
+from plan_api import OpenAI
 
 ACTIONS = ("MOVE_FORWARD", "TURN_LEFT", "TURN_RIGHT", "STOP")
 

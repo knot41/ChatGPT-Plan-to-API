@@ -84,7 +84,7 @@ def test_login(monkeypatch):
     jwks.return_value.get_signing_key_from_jwt.return_value.key = key.public_key()
     monkeypatch.setattr(jwt, "PyJWKClient", jwks)
     a.login("new")
-    assert params["agent_name_hint"] == ["VLM-Gateway"]
+    assert params["agent_name_hint"] == ["ChatGPT-Plan-to-API"]
     params.clear()
     a.login("new")
     assert params["client_id"] == ["issued"] and "agent_name_hint" not in params

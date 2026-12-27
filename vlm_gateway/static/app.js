@@ -93,7 +93,7 @@ async function refresh() {
     const current = data.accounts.find((u) => u.name === data.active);
     $("current").textContent = current?.name || "尚未选择账号";
     $("subtitle").textContent =
-      current?.email || "连接 ChatGPT 后，使用套餐额度测试模型。";
+      current?.email || "通过官方授权，用 ChatGPT 订阅额度调用 Responses API。";
     $("first").textContent = data.accounts.length ? "切换账号" : "＋ 添加账号";
     const names = data.accounts.map((u) => [u.name, u.name]);
     options("scope", [["", "全部账号"], ...names], $("scope").value);

@@ -63,7 +63,7 @@ def exchange(**fields):
         )
     if r.status_code != 200:
         raise RuntimeError(
-            f"OAuth HTTP {r.status_code}. Retry vlm login with the same alias if expired."
+            f"OAuth HTTP {r.status_code}. Retry plan-api login with the same alias if expired."
         )
     return r.json()
 
@@ -74,10 +74,10 @@ def credentials(tokens, previous=None):
     if isinstance(scopes, str):
         scopes = scopes.split()
     if PLAN not in scopes:
-        raise RuntimeError("Missing ChatGPT plan permission. Run vlm login again.")
+        raise RuntimeError("Missing ChatGPT plan permission. Run plan-api login again.")
     refresh = tokens.get("refresh_token") or old.get("refresh")
     if not refresh or not tokens.get("access_token"):
-        raise RuntimeError("Missing renewable session. Run vlm login again.")
+        raise RuntimeError("Missing renewable session. Run plan-api login again.")
     return dict(
         access=tokens["access_token"],
         refresh=refresh,
@@ -90,7 +90,7 @@ def selected(data, alias=None):
     alias = alias or data["active"]
     if not data["accounts"].get(alias, {}).get("session"):
         raise RuntimeError(
-            "No signed-in account selected. Run vlm accounts or vlm login NAME."
+            "No signed-in account selected. Run plan-api accounts or plan-api login NAME."
         )
     return alias
 

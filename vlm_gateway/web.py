@@ -208,7 +208,7 @@ def serve(port):
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
         server.login = Login()
         print(
-            f"VLM-Gateway  http://127.0.0.1:{server.server_port}  (Ctrl+C to stop)",
+            f"ChatGPT-Plan-to-API  http://127.0.0.1:{server.server_port}  (Ctrl+C to stop)",
             flush=True,
         )
         server.serve_forever()

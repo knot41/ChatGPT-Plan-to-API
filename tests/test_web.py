@@ -43,7 +43,7 @@ def site(tmp_path, monkeypatch):
 
 def test_dashboard(site):
     url, post = site
-    assert "VLM-Gateway" in requests.get(url, timeout=3).text
+    assert "ChatGPT-Plan-to-API" in requests.get(url, timeout=3).text
     assert requests.get(url + "/accounts.json", timeout=3).status_code == 404
     assert post("switch", origin="http://other.invalid", name="B").status_code == 403
     assert post("status").json()["active"] == "A"

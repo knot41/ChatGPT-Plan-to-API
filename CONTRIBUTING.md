@@ -1,4 +1,4 @@
-# 参与 VLM-Gateway
+# 参与 ChatGPT-Plan-to-API
 
 感谢你愿意一起改进这个项目。纠正文档、报告兼容性问题、补充一个小示例，都能帮到下一位使用者。
 
@@ -16,7 +16,7 @@
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[dev,vision]'
-ruff check vlm_gateway tests examples
+ruff check plan_api vlm_gateway tests examples
 python -m pytest -q
 python -m build
 ```

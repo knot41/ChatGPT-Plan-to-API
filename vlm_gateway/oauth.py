@@ -53,7 +53,7 @@ def authorize(host, old, *, on_url=None):
             code_challenge=challenge.decode().rstrip("="),
         )
         if not old:
-            params["agent_name_hint"] = "VLM-Gateway"
+            params["agent_name_hint"] = "ChatGPT-Plan-to-API"
         url = AUTH + "/api/accounts/authorize?" + urlencode(params)
         if on_url:
             on_url(url)

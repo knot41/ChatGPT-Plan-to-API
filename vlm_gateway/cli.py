@@ -27,7 +27,7 @@ def show(rows, as_json=False):
 
 def run():
     parser = argparse.ArgumentParser(
-        prog="vlm", description="VLM-Gateway · ChatGPT plan inference"
+        description="ChatGPT-Plan-to-API · Call the Responses API with your ChatGPT plan"
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
     web = sub.add_parser("web", help="Start the local web console")
@@ -63,7 +63,7 @@ def run():
         serve(a.port)
     elif a.cmd == "login":
         print(
-            "VLM-Gateway · Use your ChatGPT plan. Credentials are saved locally for automatic renewal."
+            "ChatGPT-Plan-to-API · Use your ChatGPT plan. Credentials are saved locally for automatic renewal."
         )
         accounts.login(a.name)
         print("Active:", a.name)
