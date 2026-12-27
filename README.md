@@ -1,133 +1,122 @@
 # VLM-Gateway
 
-在 Linux 或 WSL 上用 ChatGPT 登录，给 Python Agent 发送文本和多张图片。适合在本地使用符合条件的 Plus、Pro 套餐做视觉导航实验。项目独立于 OpenAI，使用官方 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 和 Responses API。可用模型、视觉能力及授权资格以实际账号为准。
+**用 ChatGPT 登录，在浏览器里试模型，在 Python 里复用同一份授权。**
 
-项目包含 Python 库、命令行工具和可选的本地 Web 控制台。无需普通 API Key，也不读取 Codex 的登录文件。
+[快速开始](#快速开始) · [接入 Python](#接入-python) · [使用指南](docs/guide.md) · [参与贡献](CONTRIBUTING.md)
 
-## Web 控制台
+假设你想让模型比较两版网页截图，找出改版后消失的按钮。第一次，你可能只想拖进两张图，换几个问法，看看结果。等问法确定了，你又希望每次发布前都能自动跑一遍。
 
-安装后在项目虚拟环境执行 `vlm web`，浏览器打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。可用 `vlm web --port 8800` 换端口。按 Ctrl+C 停止服务。请在可信的个人电脑使用，不要转发端口或暴露给其他用户。页面校验请求来源，但没有独立登录密码，本机其他进程能访问服务。
+VLM-Gateway 把这两步连在一起。你可以先在 **Web 控制台**里试出合适的提示词，再用 **Python 客户端**把同样的请求写进脚本。只想在终端里问一句？还有 `vlm` 命令。三个入口共用本机的账号、授权和用量记录。
 
-1. 在「账号管理」添加本地别名，点击「继续使用 ChatGPT」完成授权。若新窗口被拦截，使用弹窗中的授权链接。网页和 CLI 使用同一份账号和统计数据。
-2. 在「用量概览」筛选账号和时间段。统计每 30 秒刷新，明细支持 CSV 导出。全部时间视图下，趋势图只绘制最近 30 天。
-3. 「套餐剩余额度」是带时间戳的手动快照。请先在官方用量页核对浏览器登录的账号，再填写对应的剩余百分比。留空清除记录。当前公开授权接口没有提供可核实的实时余额查询方式。
-4. 「模型测试」可单独指定已登录账号，选择模型并依次添加最多 8 张图片（共 20 MB）。点击运行后使用该账号额度，返回文本、耗时和 Token 数。服务不保存提示词和图片到统计库。
+项目负责登录、刷新令牌、发送文本和图片，以及记录每次调用的用量。至于输入来自哪里、如何组织上下文、拿到结果后做什么，都由你的程序决定。
 
-## 首次使用
+> VLM-Gateway 是独立社区项目，使用 OpenAI 的 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 和 Responses API。符合条件的 ChatGPT Plus、Pro 用户可授权应用使用套餐额度，无需另填 API Key。可用模型和权限以账号实际返回为准。客户端运行在本机，推理时会把你提交的内容发送给 OpenAI。
 
-需要 Python 3.10+。克隆仓库后进入项目目录，在 Linux 文件系统中运行以下命令。
+## 快速开始
+
+准备好 **Python 3.10+** 和 **Linux 或 WSL**。克隆或下载仓库后，在项目根目录运行以下命令。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e '.[vision]'
-vlm login lab
-vlm accounts
+python -m pip install -e .
+```
+
+下面两条路径任选一条。完成授权后，随时可以换到另一个入口。
+
+### 从浏览器开始
+
+```bash
+vlm web
+```
+
+打开 [本地控制台](http://127.0.0.1:8765/)，点击 **添加账号**，给账号起个别名，例如 `main`，然后在浏览器里完成授权。
+
+| 页面 | 你可以做什么 |
+| --- | --- |
+| 账号管理 | 添加账号、切换默认账号，或为已有账号重新授权 |
+| 模型测试 | 选择账号和模型，拖入多张图片，查看回复、耗时和 Token 用量 |
+| 用量概览 | 按账号、模型和时间查看调用记录，比较输入与输出趋势，导出 CSV |
+
+第一次测试可以只发一句话。如果想试试多图输入，选一个支持视觉的模型，按顺序上传改版前后的截图，然后问「第一张图里有哪些按钮在第二张图里找不到了？」
+
+### 从终端开始
+
+```bash
+vlm login main
 vlm models
 ```
 
-在本机浏览器打开终端给出的链接，检查应用名 VLM-Gateway 和套餐使用权限，在五分钟内完成授权。浏览器回调之后回到终端查看结果。WSL 需要 Windows 浏览器能访问 WSL 的回环端口。旧版测试程序没有保存可续期凭据，需要在这里重新登录一次。
-
-从模型列表选择支持图片的型号，把它的 model 列填到下面的环境变量，替换图片路径后运行。图片会发送到 OpenAI。请使用有权上传的数据。
+按终端提示完成浏览器授权。从 `vlm models` 输出的 `model` 列复制一个模型标识，运行下面的命令。
 
 ```bash
-export VLM_MODEL='替换为实际模型标识'
-vlm ask -m "$VLM_MODEL" -i first.png -i second.png '按时间顺序描述视角变化'
+read -rp '模型标识: ' VLM_MODEL
+export VLM_MODEL
+vlm ask -m "$VLM_MODEL" '用一句话解释 OAuth。'
 vlm usage --days 7
 ```
 
-## 管理账号
+## 接入 Python
 
-| 操作 | 命令 |
-| --- | --- |
-| 添加第二个账号并选中 | `vlm login personal` |
-| 列出本地授权记录、邮箱、当前账号和会话状态 | `vlm accounts` |
-| 切换后续客户端的默认账号 | `vlm switch lab` |
-| 临时指定账号 | `vlm models -a personal` |
-| 用同一账号重新授权 | `vlm login lab` |
-| 注销会话并保留注册映射 | `vlm logout personal` |
-| 导出最近 30 天的用量汇总 | `vlm usage -a lab --days 30 --json > usage.json` |
-
-每个账号使用独立别名。星号标记默认账号。saved 表示本地有凭据，refresh on use 表示下次使用前会刷新。列表不会联网检查撤销状态，可用 `vlm models -a lab` 检查实际访问。切换只影响新建客户端，运行中的实验继续绑定原账号。每个用户应在自己的操作系统账户下授权，项目不提供额度池或自动切号。
-
-## 在科研代码中使用
-
-在科研虚拟环境里运行 `python -m pip install -e /path/to/VLM-Gateway`。只用文件或 PNG/JPEG/WebP 编码字节时无需安装 vision 扩展。以下示例沿用 VLM_MODEL 和 lab 别名。
+如果你已经在浏览器里登录过，可以直接使用默认账号。在运行 Python 的终端里设置 `VLM_MODEL`，值取自 `vlm models`。下面的例子需要一个支持图片输入的模型，以及当前目录下的两张截图。
 
 ```python
 import os
-from vlm_gateway import OpenAI, report
 
-model = os.environ["VLM_MODEL"]
-with OpenAI(account="lab") as client:
+from vlm_gateway import OpenAI
+
+with OpenAI() as client:
     result = client.generate(
-        "Where should the agent turn?",
-        model=model,
-        images=["previous.png", "current.png"],
+        "第一张图里有哪些按钮在第二张图里找不到了？请按页面区域列出。",
+        model=os.environ["VLM_MODEL"],
+        images=["before.png", "after.png"],
     )
-    print(result.output_text, result.usage)
-print(report(account="lab", days=7))
+    print(result.output_text)
+    print(result.usage)
 ```
 
-[VLN 示例](examples/vln.py) 提供动作白名单和内存编码。将仿真器的 H×W×3 uint8 RGB 数组传给 `encode_rgb(rgb)`，把返回的 bytes 放入 frames 列表，无需写临时图片。示例只输出一个离散动作，具体相机朝向、步长和动作映射由仿真器决定。
+处理纯文本时，省略 `images` 即可。图片也可以是内存中的 PNG、JPEG 或 WebP 编码字节。Python 和 CLI 都可以独立运行，关闭控制台不会影响它们。
 
-```bash
-python examples/vln.py --model "$VLM_MODEL" --account lab \
-  'Walk past the table and stop by the window.' previous.png current.png
-```
-
-### OpenAI Python SDK 兼容范围
-
-将导入替换为 `from vlm_gateway import OpenAI`。同步 Responses 请求由官方 openai 包发送，默认返回 SDK Response 对象。以下两段调用各使用一次套餐推理。
+如果你的项目已经用上 OpenAI Python SDK，可以从熟悉的 `client.responses.create()` 开始。下面的例子逐段输出模型回复。
 
 ```python
 import os
-from vlm_gateway import OpenAI, image_part
 
-model = os.environ["VLM_MODEL"]
+from vlm_gateway import OpenAI
+
 with OpenAI() as client:
     events = client.responses.create(
-        model=model, stream=True,
-        input=[{"role": "user", "content": [
-            {"type": "input_text", "text": "Describe the landmark."},
-            image_part("current.jpg"),
-        ]}],
+        model=os.environ["VLM_MODEL"],
+        input="为一个支持多图比较的工具写三条测试用例。",
+        stream=True,
     )
     for event in events:
         if event.type == "response.output_text.delta":
             print(event.delta, end="", flush=True)
-
-    completion = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": "Say hello."}],
-    )
-    print(completion.choices[0].message.content)
 ```
 
-- Responses 在网络上使用 `store=False` 和 `stream=True`，默认聚合到 response.completed。流式调用请遍历到结束。中断、失败或不完整响应会报错。历史上下文需要自行传入。
-- Chat Completions 仅适配同步、非流式文本和 image_url 消息。工具调用请用 Responses 接口。模型列表返回字典列表。没有 AsyncOpenAI、全套 SDK 端点或 HTTP 代理。
-- 预览接口限制部分采样参数和工具，例如 temperature、max_output_tokens。详见[官方限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。遇到额度不足时停止运行，按官方提示等待恢复。
+想把它接进已有项目？在那个项目的虚拟环境里运行 `python -m pip install -e /path/to/VLM-Gateway`，将路径换成本仓库的位置。若想看看一个程序如何根据图片选择下一步动作，可以读读 [视觉语言导航示例](docs/vln.md)。
 
-## 统计口径
+## 常见问题
 
-`vlm usage` 按本地别名和请求模型汇总，默认所有记录，--days 为滚动天数。calls 包括失败请求，failed 表示失败或中断，unmetered 表示未收到总 Token 数。input 和 output 包含各自的 cached 和 reasoning 子项，请勿重复相加。total 直接取服务端报告，缺失时显示短横线。avg_ms 包含令牌刷新和流读取耗时。登录、模型列表和其他客户端的消耗不在统计内。
+**能把控制台地址填进其他工具的 `base_url` 吗？**
 
-本地 Token 计数无法换算成套餐剩余百分比。应用使用同一账号的套餐限额，不能增加订阅额度。查看 ChatGPT 设置中的用量和应用授权。参阅[账户与会话](https://developers.openai.com/siwc/token-sharing-open-source/profiles-and-sessions)。
+控制台端口只为管理页面服务。Python 客户端通过官方 SDK 直接调用 Responses API，支持同步请求、流式响应和部分非流式 Chat Completions 用法。具体参数和限制见 [SDK 兼容范围](docs/guide.md#openai-python-sdk-兼容范围)。
 
-## 安全和故障处理
+**切换账号会影响正在运行的任务吗？**
 
-- 凭据位于 `~/.config/vlm-gateway/accounts.json`，以明文保存，目录权限 0700，凭据文件 0600。SQLite 账本只写时间、别名、请求模型、成功标记、耗时和 Token 数量。不要分享配置目录、登录链接或带邮箱的终端截图。
-- 使用 OAuth PKCE、state、nonce 和签名验证。过期前 90 秒按需刷新，通过文件锁和原子替换保存轮换后的令牌。HTTP 401 仅重试一次。刷新授权失效时执行 `vlm login 原别名`。不会切换到付费 API Key。
-- 注销时先尝试撤销远端会话，失败也会清除本地凭据。若远端未确认，在 ChatGPT 设置里断开连接。保留的邮箱、身份标识和客户端 ID 用于再次登录。
-- 仅在可信的个人 Linux 环境使用。不要将用户配置目录提交到 GitHub，不要在多人共用的系统账号下保存个人令牌。
+每个客户端创建时就绑定了账号。切换默认账号只影响之后创建的客户端。需要固定账号时，可以显式使用 `OpenAI(account="main")`。
 
-## 开发
+**控制台里的 Token 数能告诉我套餐还剩多少吗？**
 
-```bash
-python -m pip install -e '.[dev,vision]'
-ruff check vlm_gateway tests examples
-python -m pytest -q
-python -m build
-```
+本地统计只覆盖经 VLM-Gateway 发出的请求。套餐剩余百分比以官方页面为准，控制台可以保存带时间戳的手动记录。详见 [统计口径](docs/guide.md#统计口径)。
 
-测试仅使用临时账户、本地回调及模拟传输，无需真实密钥。若要复核线上流程，请依次执行登录、列模型、一次双图请求和用量查询。
+**我的数据保存在哪里？**
+
+账号凭据以明文保存在 `~/.config/vlm-gateway/`，通过系统文件权限限制访问。本地用量账本不保存提示词、图片或模型回复。Web 控制台只监听本机，没有独立密码，请勿对外开放端口。详见 [安全和故障处理](docs/guide.md#安全和故障处理)。
+
+## 参与贡献
+
+如果你把 VLM-Gateway 用在了别的场景，欢迎分享一个能独立运行的小例子。比如，你的脚本从哪里拿到输入，又怎样用模型的回答决定下一步？这样的例子能帮下一位读者更快地接入自己的项目。
+
+发现问题、想改进文档或提交代码，都可以从 [贡献指南](CONTRIBUTING.md) 开始。
