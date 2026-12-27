@@ -1,9 +1,11 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "chatgpt-plan-to-api"
+license = "MIT"
+license-files = ["LICENSE"]
 version = "0.2.0"
 description = "Use your eligible ChatGPT subscription for Responses API calls via official OAuth"
 readme = "README.md"
