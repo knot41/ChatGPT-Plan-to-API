@@ -112,7 +112,13 @@ async function refresh() {
   }
 }
 const sum = (rs, k) => rs.reduce((n, r) => n + (r[k] || 0), 0);
+function quotaButtons(u) {
+  return $("settings") ? syncButtons(u) : btn("quota", u.name, "记录额度");
+}
 function quota(u) {
+  return $("settings") && u.cockpit ? syncQuota(u) : manualQuota(u);
+}
+function manualQuota(u) {
   const q = u.quota;
   return (
     [
@@ -184,7 +190,7 @@ function render() {
       "</strong>" +
       quota(u) +
       '<div class="bar">' +
-      btn("quota", u.name, "记录额度") +
+      quotaButtons(u) +
       official +
       "</div>"
     : '<div class="blank">选择账号后可记录套餐剩余额度。</div>' + official;
@@ -212,7 +218,7 @@ function render() {
           (!active && v.signed
             ? btn("switch", v.name, "设为默认", "primary")
             : "") +
-          btn("quota", v.name, "记录额度") +
+          quotaButtons(v) +
           btn("login", v.name, "重新授权") +
           (v.signed ? btn("logout", v.name, "注销", "link") : "") +
           "</div></article>"
@@ -290,6 +296,7 @@ function render() {
   $("download").disabled = !rows.length;
 }
 function tab(id) {
+  if (id === "settings") loadPrefs();
   for (const sec of document.querySelectorAll("main section"))
     sec.hidden = sec.id !== id;
   for (const b of document.querySelectorAll("nav button"))
@@ -367,6 +374,7 @@ function showLink(p) {
   );
 }
 async function action(type, name) {
+  if ($("settings") && type.startsWith("cockpit-")) return syncAction(type, name);
   if (type === "login") return login(name);
   if (type === "quota") {
     const q = state.accounts.find((v) => v.name === name).quota;

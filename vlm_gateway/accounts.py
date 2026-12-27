@@ -134,6 +134,7 @@ def logout(alias):
     confirmed = False
     with registry() as data:
         account = data["accounts"][selected(data, alias)]
+        data.get("cockpit", {}).pop(selected(data, alias), None)
         session = account.pop("session")
         if data["active"] == alias:
             data["active"] = None

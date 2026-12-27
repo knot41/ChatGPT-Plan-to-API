@@ -1,0 +1,41 @@
+<section id="settings" hidden>
+<style>
+#settings .gridPrefs{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:18px 0}
+#settings article{padding:22px;min-width:0}
+#settings h3{margin:0 0 12px}
+#settings label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 0;border-top:1px solid var(--line);margin:0;font-size:14px;color:inherit;cursor:pointer}
+#settings small{display:block;color:var(--muted);font-weight:400;font-size:13px}
+#settings input[type=checkbox]{appearance:none;flex:none;width:40px;height:23px;border-radius:20px;background:#c6d2ce;cursor:pointer;padding:3px;border:0;margin:0}
+#settings input:checked{background:var(--green)}
+#settings input:before{content:"";display:block;background:white;border-radius:50%;height:17px;width:17px}
+#settings input:checked:before{transform:translateX(17px)}
+#settings :disabled{opacity:.55;cursor:default}
+#settings .summary{background:#e4f3eb;display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
+#settings select{width:auto}
+#settings .row{flex-wrap:wrap}
+@media(max-width:850px){#settings .gridPrefs{grid-template-columns:1fr}}
+@media(max-width:960px){nav{gap:9px}.top{gap:15px}nav button{white-space:nowrap}}
+@media(max-width:480px){nav{gap:4px;justify-content:space-between;width:100%;overflow:auto}nav button{font-size:13px;padding:0 2px}}
+</style>
+<div class="bar"><h2>系统设置</h2><button id="syncNow">立即同步</button></div>
+<article class="summary" aria-live="polite">
+<div><small>同步端</small><strong id="bridge">正在连接</strong></div>
+<div><small>已开启同步</small><strong id="enrolled">—</strong></div>
+<div><small>最近采样</small><strong id="lastSample">—</strong></div>
+<div><small>下次查询</small><strong id="dueAt">—</strong></div>
+</article>
+<div class="gridPrefs">
+<article><h3>额度同步</h3>
+<label>额度数据源<select id="source"><option value="cockpit">Cockpit Tools</option><option value="manual">手动记录</option></select></label>
+<label><span>自动同步<small>仅同步已开启的账号，暂停后仍可立即同步。</small></span><input type="checkbox" id="auto"></label>
+<label>同步间隔<select id="minutes"><option value="1">1 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select></label>
+<small>按唯一邮箱自动匹配。切换到手动记录后保留绑定，暂停 Cockpit 查询。</small>
+<button class="link" data-go="users">管理同步账号 →</button>
+</article>
+<article><h3>连接说明</h3>
+<p>启动可选的同步程序后，在账号管理中为需要同步的账号单独开启同步。</p>
+<p>连接中断时会保留上次快照。Windows 登录启动和 SSH 重连由本机连接面板管理，远端服务无法修改本机启动项。</p>
+<small>数据来自 Cockpit Tools。Codex 额度和本应用的实际调用限制可能不同。</small></article>
+</div>
+<div class="row"><button class="primary" id="savePrefs" disabled>保存设置</button><button id="reloadPrefs">重新读取</button><span id="saveNote" role="status"></span></div>
+</section>

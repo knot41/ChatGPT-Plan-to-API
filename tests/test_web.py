@@ -44,6 +44,8 @@ def site(tmp_path, monkeypatch):
 def test_dashboard(site):
     url, post = site
     assert "ChatGPT-Plan-to-API" in requests.get(url, timeout=3).text
+    assert 'data-tab="settings"' not in requests.get(url, timeout=3).text
+    assert post("cockpit-jobs").status_code == 400
     assert requests.get(url + "/accounts.json", timeout=3).status_code == 404
     assert post("switch", origin="http://other.invalid", name="B").status_code == 403
     assert post("status").json()["active"] == "A"
@@ -64,6 +66,25 @@ def test_dashboard(site):
     assert result["accounts"][1]["quota"]["short"] == 0
     assert result["accounts"][0]["quota"] is None
     assert result["points"][0]["t"] == result["rows"][0]["total"] == 22
+
+
+def test_opt_in_cockpit(site, monkeypatch):
+    url, post = site
+    monkeypatch.setattr(web.Login, "cockpit", True, raising=False)
+    html = requests.get(url, timeout=3).text
+    assert 'data-tab="settings"' in html and 'src="/cockpit.js"' in html
+    assert post("cockpit-on", name="A").ok
+    assert post("cockpit-jobs", origin="http://example.org").status_code == 403
+    job = post("cockpit-jobs").json()["jobs"][0]
+    patch = dict(name="A", ticket=job["ticket"], at=int(time.time()))
+    assert (
+        post("cockpit-push", **patch, short=dict(value=101, reset=None)).status_code
+        == 400
+    )
+    assert post("cockpit-push", **patch, short=dict(value=0, reset=None)).ok
+    status = post("status").json()["accounts"][0]["cockpit"]
+    assert status["sample"]["short"]["value"] == 0
+    assert "ticket" not in status
 
 
 def test_multi(site, monkeypatch):

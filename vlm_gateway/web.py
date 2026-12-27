@@ -15,6 +15,7 @@ from . import OpenAI, accounts, usage
 STATIC = Path(__file__).with_name("static")
 FILES = {
     "/": ("index.html", "text/html"),
+    "/cockpit.js": ("cockpit.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
@@ -103,8 +104,16 @@ class Login:
 
 
 def dispatch(login, path, p):
+    if getattr(login, "cockpit", False):
+        from . import cockpit
+
+        if path.startswith("/api/cockpit-"):
+            return cockpit.cockpit(path.removeprefix("/api/cockpit-"), p)
     if path == "/api/status":
-        return snapshot(p.get("days", 7))
+        result = snapshot(p.get("days", 7))
+        if getattr(login, "cockpit", False):
+            cockpit.decorate(result["accounts"])
+        return result
     if path == "/api/poll":
         return login.jobs.get(p["job"], {"state": "error"})
     name = p["name"]
@@ -177,7 +186,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid() or self.path not in FILES:
             return self.send_error(404)
         file, typ = FILES[self.path]
-        self.send_body(200, typ, (STATIC / file).read_bytes())
+        body = (STATIC / file).read_bytes()
+        if file == "index.html" and getattr(self.server.login, "cockpit", False):
+            body = body.replace(
+                b"<!--sync-nav-->",
+                '<button data-tab="settings">系统设置</button>'.encode(),
+            )
+            body = body.replace(
+                b"<!--sync-panel-->", (STATIC / "settings.html").read_bytes()
+            )
+            body = body.replace(
+                b"<!--sync-js-->", b'<script defer src="/cockpit.js"></script>'
+            )
+        self.send_body(200, typ, body)
 
     def do_POST(self):
         if (
@@ -204,9 +225,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(code, "application/json", json.dumps(result).encode())
 
 
-def serve(port):
+def serve(port, cockpit=False):
     with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
         server.login = Login()
+        server.login.cockpit = cockpit
         print(
             f"ChatGPT-Plan-to-API  http://127.0.0.1:{server.server_port}  (Ctrl+C to stop)",
             flush=True,

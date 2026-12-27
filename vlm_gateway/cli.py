@@ -31,6 +31,11 @@ def run():
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
     web = sub.add_parser("web", help="Start the local web console")
+    web.add_argument(
+        "--cockpit",
+        action="store_true",
+        help="Enable optional Cockpit Tools quota sync",
+    )
     web.add_argument("--port", type=int, default=8765)
     for cmd, msg in [
         ("login", "Add or renew an account"),
@@ -60,7 +65,7 @@ def run():
     if a.cmd == "web":
         from .web import serve
 
-        serve(a.port)
+        serve(a.port, cockpit=a.cockpit)
     elif a.cmd == "login":
         print(
             "ChatGPT-Plan-to-API · Use your ChatGPT plan. Credentials are saved locally for automatic renewal."

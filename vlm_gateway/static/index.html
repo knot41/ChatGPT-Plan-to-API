@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>ChatGPT-Plan-to-API · 本地控制台</title>
     <link rel="stylesheet" href="/style.css" />
+    <!--sync-js-->
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -29,7 +30,7 @@
           <button data-tab="home" class="active">用量概览</button
           ><button data-tab="users">账号管理</button
           ><button data-tab="test">模型测试</button>
-        </nav>
+        <!--sync-nav--></nav>
         <span id="online" class="status">正在连接</span>
       </div>
     </header>
@@ -103,7 +104,7 @@
         <article>
           <h3>如何查看剩余额度？</h3>
           <p>
-            官方授权接口未提供实时剩余百分比。请在浏览器确认登录的是对应账号，查看官方用量后手动记录。记录仅反映填写时的状态。
+            可在官方用量页核对账号后手动记录。启用 Cockpit Tools 扩展后，也可按账号同步 Codex 额度。两种记录都只反映采样时的状态。
           </p>
           <a
             href="https://chatgpt.com/codex/settings/usage"
@@ -161,7 +162,7 @@
           </article>
         </div>
       </section>
-    </main>
+    <!--sync-panel--></main>
     <dialog id="modal">
       <div class="bar">
         <h3 id="title"></h3>

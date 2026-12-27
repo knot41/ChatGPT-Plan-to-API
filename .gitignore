@@ -15,3 +15,7 @@ build/
 .coverage
 .vscode/
 .idea/
+/tools/windows/instance.lock
+/tools/windows/stop
+/tools/windows/preferences.tmp
+/tools/windows/service.log.*

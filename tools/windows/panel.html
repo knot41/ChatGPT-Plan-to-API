@@ -1,0 +1,29 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>本地连接 · ChatGPT-Plan-to-API</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7f5;color:#153d34;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+header{background:#102f2b;color:white;padding:18px 5%;font-size:19px;font-weight:700}
+header span{color:#baf5ad;margin-right:12px}main{width:min(680px,92%);margin:6vh auto}
+article{padding:clamp(18px,4vw,30px);border:1px solid #dce6e1;border-radius:18px;background:white;margin-bottom:18px}
+article:first-child{background:linear-gradient(135deg,#e4f6ea,#f8fcf6)}
+h1,h2,p{margin:0 0 10px}h2{font-size:18px}p,small{color:#516d64}
+label,footer{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:14px 0;border-top:1px solid #dce6e1}
+input{accent-color:#08674f;width:19px;height:19px}
+button,a{font:inherit;font-weight:600;border-radius:9px;padding:9px 14px;border:1px solid #c9ddd4;margin:4px 6px 4px 0;background:white;color:#135444;text-decoration:none;cursor:pointer;display:inline-block}
+a,button:first-of-type{background:#08674f;color:white}button:disabled{opacity:.5;cursor:default}
+[hidden]{display:none}#label{font-weight:700;letter-spacing:2px;font-size:12px;color:#236955}
+footer{padding-bottom:0}small{display:block;margin:12px 0}
+</style><header><span>◈</span>ChatGPT-Plan-to-API</header>
+<main><article><div id="label">WINDOWS　/　本地连接</div>
+<h1 id="phase">正在检查连接</h1><p id="hint" role="status"></p>
+<small id="last"></small>
+<a id="open" hidden target="_blank" rel="noopener">打开控制台 ↗</a>
+<button id="retry" hidden>立即重连</button><button id="pause">暂停连接</button>
+</article><article><h2>后台服务</h2>
+<label>登录 Windows 后自动启动<input type="checkbox" id="startup"></label>
+<label>自动启动时隐藏终端<input type="checkbox" id="hidden"></label>
+<label>连接断开后自动重试<input type="checkbox" id="reconnect"></label>
+<footer><button id="save" disabled>保存设置</button><span id="notice" role="status"></span></footer>
+</article><p>本页由 Windows 提供。切换网络后可保持后台运行，回到服务器所在网络时会自动尝试恢复。暂停连接只影响本次会话。</p></main>
+<script src="/panel.js"></script></html>
