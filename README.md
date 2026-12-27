@@ -2,7 +2,7 @@
 
 **通过 OpenAI 官方 OAuth 授权，使用 ChatGPT 订阅额度调用 Responses API。**
 
-[快速开始](#快速开始) · [Python 调用](#python-调用) · [Web 控制台](#web-控制台) · [使用指南](docs/guide.md) · [参与贡献](CONTRIBUTING.md)
+[快速开始](#快速开始) · [Python 调用](#python-调用) · [Web 控制台](#web-控制台) · [使用指南](docs/guide.md)
 
 ChatGPT-Plan-to-API 是一个面向 ChatGPT Plus 和 Pro 订阅用户的独立社区项目。符合条件的账号通过 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 授权后，即可从 Python、命令行或本地 Web 控制台调用模型，无需另行配置 API Key。
 
@@ -122,7 +122,3 @@ Python 客户端支持同步 Responses 调用、流式输出和部分非流式 C
 ### 本地数据与安全
 
 客户端以明文保存本机授权凭据，通过系统文件权限限制访问。统计库不记录提示词、图片或模型回复。控制台仅监听本机，没有独立密码，请勿对外开放。存储位置与注销流程详见[安全和故障处理](docs/guide.md#安全和故障处理)。
-
-## 参与贡献
-
-欢迎通过 Issue 反馈问题，或通过 Pull Request 提交代码、文档和示例。问题报告应包含运行环境、复现步骤和脱敏后的错误码，避免公开登录链接、令牌或完整配置文件。详见[贡献指南](CONTRIBUTING.md)。
