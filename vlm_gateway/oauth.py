@@ -10,7 +10,7 @@ import jwt
 from .accounts import API, AUTH, PLAN, credentials, exchange
 
 
-def authorize(host, old):
+def authorize(host, old, *, on_url=None):
     state, nonce, verifier = [secrets.token_urlsafe(48) for _ in range(3)]
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
     result = {}
@@ -54,8 +54,14 @@ def authorize(host, old):
         )
         if not old:
             params["agent_name_hint"] = "VLM-Gateway"
-        print("Continue with ChatGPT · 在本机浏览器打开以下完整链接，5 分钟内完成授权")
-        print(AUTH + "/api/accounts/authorize?" + urlencode(params), flush=True)
+        url = AUTH + "/api/accounts/authorize?" + urlencode(params)
+        if on_url:
+            on_url(url)
+        else:
+            print(
+                "Continue with ChatGPT · 在本机浏览器打开以下完整链接，5 分钟内完成授权"
+            )
+            print(url, flush=True)
         server.timeout = 1
         deadline = time.monotonic() + 300
         while not result and time.monotonic() < deadline:

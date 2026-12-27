@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vlm-gateway"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local ChatGPT plan client for multimodal research agents"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -16,6 +16,8 @@ dev = ["pytest>=8", "ruff>=0.11", "build"]
 vlm = "vlm_gateway.cli:main"
 [tool.setuptools]
 packages = ["vlm_gateway"]
+[tool.setuptools.package-data]
+vlm_gateway = ["static/*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]

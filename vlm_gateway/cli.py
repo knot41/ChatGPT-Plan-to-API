@@ -30,6 +30,8 @@ def run():
         prog="vlm", description="VLM-Gateway · ChatGPT plan inference"
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
+    web = sub.add_parser("web", help="Start the local web console")
+    web.add_argument("--port", type=int, default=8765)
     for cmd, msg in [
         ("login", "Add or renew an account"),
         ("switch", "Select the default account"),
@@ -55,7 +57,11 @@ def run():
             p.add_argument("-i", "--image", action="append", default=[])
             p.add_argument("--detail", choices=["auto", "low", "high"], default="auto")
     a = parser.parse_args()
-    if a.cmd == "login":
+    if a.cmd == "web":
+        from .web import serve
+
+        serve(a.port)
+    elif a.cmd == "login":
         print(
             "VLM-Gateway · Use your ChatGPT plan. Credentials are saved locally for automatic renewal."
         )

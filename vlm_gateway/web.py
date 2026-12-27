@@ -1,0 +1,214 @@
+"""Loopback-only management console for one local OS user."""
+
+import base64
+import json
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import OpenAI, accounts, usage
+
+STATIC = Path(__file__).with_name("static")
+FILES = {
+    "/": ("index.html", "text/html"),
+    "/app.js": ("app.js", "text/javascript"),
+    "/style.css": ("style.css", "text/css"),
+}
+MAX = 28 * 1024 * 1024
+
+
+def snapshot(days):
+    if days not in (1, 7, 30, None):
+        raise ValueError
+    with accounts.registry() as data:
+        users = [
+            dict(
+                name=k,
+                email=v["email"],
+                signed=bool(v.get("session")),
+                quota=data.get("quotas", {}).get(k),
+            )
+            for k, v in data["accounts"].items()
+        ]
+        active = data["active"]
+    with closing(usage.connect()) as db:
+        db.row_factory = sqlite3.Row
+        points = [
+            dict(row)
+            for row in db.execute(
+                """SELECT account,cast((?-ts)/? as integer) bucket,
+          sum(input) i,sum(output) o,sum(total) t,count(*) n FROM calls
+          WHERE ts>=? GROUP BY account,bucket""",
+                (
+                    time.time(),
+                    3600 if days == 1 else 86400,
+                    time.time() - (days or 30) * 86400,
+                ),
+            )
+        ]
+    return dict(
+        active=active, accounts=users, rows=usage.report(days=days), points=points
+    )
+
+
+def message(exc):
+    code = getattr(exc, "status_code", None) or getattr(
+        getattr(exc, "response", None), "status_code", None
+    )
+    if "subscription_sharing_usage" in str(exc) or "subscription_sharing_usage" in str(
+        getattr(exc, "code", "")
+    ):
+        return "套餐用量受限或暂不可用，请在 ChatGPT 检查额度和授权。"
+    if code == 429:
+        return "请求受限，请稍后重试并检查套餐额度。"
+    if code in (401, 403) or "OAuth HTTP" in str(exc):
+        return "授权失效或访问受限，请重新授权并确认模型权限。"
+    if code == 400:
+        return "请求未被接受，请检查模型是否支持图片及输入格式。"
+    if isinstance(exc, (ValueError, KeyError, TypeError)):
+        return "请检查账号别名、模型、图片格式及输入范围。"
+    return "操作未完成，请检查网络、授权和本地服务。"
+
+
+class Login:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.jobs = {}
+
+    def start(self, name):
+        if not self.lock.acquire(False):
+            raise RuntimeError("busy")
+        key = secrets.token_urlsafe(24)
+        self.jobs.clear()
+        self.jobs[key] = {"state": "starting"}
+
+        def run():
+            def ready(url):
+                self.jobs[key] = {"state": "waiting", "url": url}
+
+            try:
+                accounts.login(name, on_url=ready)
+                self.jobs[key] = {"state": "done"}
+            except Exception:
+                self.jobs[key] = {"state": "error"}
+            finally:
+                self.lock.release()
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"job": key}
+
+
+def dispatch(login, path, p):
+    if path == "/api/status":
+        return snapshot(p.get("days", 7))
+    if path == "/api/poll":
+        return login.jobs.get(p["job"], {"state": "error"})
+    name = p["name"]
+    if not isinstance(name, str) or not name:
+        raise ValueError
+    if path == "/api/login":
+        return login.start(name)
+    if path == "/api/switch":
+        accounts.switch(name)
+        return {}
+    if path == "/api/logout":
+        return {"confirmed": accounts.logout(name)}
+    if path == "/api/quota":
+        values = [p["short"], p["week"]]
+        if any(
+            v is not None and (type(v) is not int or not 0 <= v <= 100) for v in values
+        ):
+            raise ValueError
+        with accounts.registry() as d:
+            if name not in d["accounts"]:
+                raise ValueError
+            d.setdefault("quotas", {})[name] = (
+                dict(short=values[0], week=values[1], at=time.time())
+                if values != [None, None]
+                else None
+            )
+        return {}
+    if path == "/api/models":
+        with OpenAI(account=name) as c:
+            return {"models": [m["slug"] for m in c.models.list()]}
+    if path == "/api/ask":
+        if not p["prompt"].strip() or not p["model"] or len(p["images"]) > 8:
+            raise ValueError
+        images = [base64.b64decode(img, validate=True) for img in p["images"]]
+        if sum(map(len, images)) > 20 * 1024 * 1024:
+            raise ValueError
+        start = time.monotonic()
+        with OpenAI(account=name) as c:
+            r = c.generate(p["prompt"], model=p["model"], images=images)
+        return dict(
+            text=r.output_text,
+            usage=r.usage.model_dump() if r.usage else {},
+            seconds=round(time.monotonic() - start, 2),
+        )
+    raise ValueError
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_body(self, status, typ, body):
+        self.send_response(status)
+        self.send_header("Content-Type", typ + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+        )
+        self.end_headers()
+        self.wfile.write(body)
+
+    def valid(self):
+        return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+
+    def do_GET(self):
+        if not self.valid() or self.path not in FILES:
+            return self.send_error(404)
+        file, typ = FILES[self.path]
+        self.send_body(200, typ, (STATIC / file).read_bytes())
+
+    def do_POST(self):
+        if (
+            not self.valid()
+            or self.headers.get("Origin") != "http://" + self.headers["Host"]
+            or self.headers.get("X-VLM") != "1"
+            or self.headers.get_content_type() != "application/json"
+        ):
+            return self.send_error(403)
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 < length <= MAX:
+                return self.send_error(413)
+            payload = json.loads(self.rfile.read(length))
+            result = dispatch(self.server.login, self.path, payload)
+            code = 200
+        except Exception as exc:
+            result = {
+                "error": "已有授权正在进行，请完成授权或等待五分钟。"
+                if str(exc) == "busy"
+                else message(exc)
+            }
+            code = 400
+        self.send_body(code, "application/json", json.dumps(result).encode())
+
+
+def serve(port):
+    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
+        server.login = Login()
+        print(
+            f"VLM-Gateway  http://127.0.0.1:{server.server_port}  (Ctrl+C to stop)",
+            flush=True,
+        )
+        server.serve_forever()

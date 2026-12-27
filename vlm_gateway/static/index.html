@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>VLM-Gateway · 本地控制台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <strong class="brand"
+          ><svg
+            width="34"
+            height="34"
+            viewBox="0 0 36 36"
+            fill="none"
+            stroke="#baf5ad"
+            stroke-width="3"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M3 11 18 3l15 8-15 8zM3 18l15 8 15-8M3 25l15 8 15-8"
+            /></svg
+          >VLM-Gateway</strong
+        >
+        <nav>
+          <button data-tab="home" class="active">用量概览</button
+          ><button data-tab="users">账号管理</button
+          ><button data-tab="test">模型测试</button>
+        </nav>
+        <span id="online" class="status">正在连接</span>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="home">
+        <div class="hero">
+          <svg
+            id="land"
+            viewBox="0 0 590 190"
+            preserveAspectRatio="xMidYMid slice"
+            aria-hidden="true"
+          ></svg>
+          <div class="heroText">
+            <small>WORKSPACE &nbsp; / &nbsp; 当前账号</small>
+            <h1 id="current">尚未添加账号</h1>
+            <div id="subtitle">连接 ChatGPT 后，使用套餐额度测试模型。</div>
+            <div class="row">
+              <button class="primary" id="first">＋ 添加账号</button
+              ><button data-go="test">测试模型 ↗</button>
+            </div>
+          </div>
+        </div>
+        <div class="bar">
+          <h2>用量概览</h2>
+          <div class="row filters">
+            <select id="scope" aria-label="统计账号"></select
+            ><select id="period" aria-label="时间范围">
+              <option value="1">近 24 小时</option>
+              <option value="7" selected>近 7 天</option>
+              <option value="30">近 30 天</option>
+              <option value="">全部时间</option></select
+            ><button id="refresh" title="刷新" aria-label="刷新">↻</button>
+          </div>
+        </div>
+        <div id="metrics"></div>
+        <div class="grid">
+          <article>
+            <div class="bar">
+              <h3>Token 趋势</h3>
+              <div class="legend"><i></i>输入 <i></i>输出</div>
+            </div>
+            <div id="chart"></div>
+          </article>
+          <article>
+            <div class="bar">
+              <h3>套餐剩余额度</h3>
+              <button class="link" data-go="users">管理账号 →</button>
+            </div>
+            <div id="quota"></div>
+          </article>
+        </div>
+        <article>
+          <div class="bar">
+            <h3>模型用量明细</h3>
+            <button id="download">导出 CSV ↓</button>
+          </div>
+          <div id="table"></div>
+        </article>
+        <p>
+          统计来自本机 VLM-Gateway。缓存和推理 Token
+          分别包含在输入和输出中，未返回用量的请求单独计数。
+        </p>
+      </section>
+      <section id="users" hidden>
+        <div class="bar">
+          <h1>账号管理</h1>
+          <button id="add" class="primary">＋ 添加账号</button>
+        </div>
+        <p>切换会改变默认账号。已在运行的 Python 客户端继续使用原账号。</p>
+        <div id="cards"></div>
+        <article>
+          <h3>如何查看剩余额度？</h3>
+          <p>
+            官方授权接口未提供实时剩余百分比。请在浏览器确认登录的是对应账号，查看官方用量后手动记录。记录仅反映填写时的状态。
+          </p>
+          <a
+            href="https://chatgpt.com/codex/settings/usage"
+            target="_blank"
+            rel="noopener noreferrer"
+            >查看官方用量 ↗</a
+          >
+        </article>
+      </section>
+      <section id="test" hidden>
+        <div class="bar">
+          <h1>模型测试</h1>
+          <button data-go="users">管理账号 →</button>
+        </div>
+        <div class="grid lab">
+          <article>
+            <h3>输入</h3>
+            <label>测试账号<select id="who"></select></label>
+            <label>模型</label>
+            <div class="row">
+              <select id="model" aria-label="模型"></select
+              ><button id="reload">重新获取</button>
+            </div>
+            <label
+              >提示词<textarea
+                id="prompt"
+                placeholder="请比较这些视角，指出下一步的导航方向。"
+              ></textarea>
+            </label>
+            <label id="drop"
+              >＋ 点击选择或拖入多张图片<input
+                id="files"
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+              /><small>PNG / JPEG / WebP · 最多 8 张，共 20 MB</small></label
+            >
+            <div id="preview"></div>
+            <p>
+              点击运行会将提示词和图片发送给 OpenAI，使用所选账号的套餐额度。
+            </p>
+            <div class="row">
+              <button class="primary" id="run">▷ 运行测试</button
+              ><button id="clear">清空</button>
+            </div>
+          </article>
+          <article>
+            <div class="bar">
+              <h3>模型回复</h3>
+              <button id="copy" disabled>复制</button>
+            </div>
+            <p id="meta"></p>
+            <pre id="answer">运行后，回复和本次 Token 用量将显示在这里。</pre>
+          </article>
+        </div>
+      </section>
+    </main>
+    <dialog id="modal">
+      <div class="bar">
+        <h3 id="title"></h3>
+        <button id="close" aria-label="关闭">×</button>
+      </div>
+      <div id="fields"></div>
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

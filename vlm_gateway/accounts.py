@@ -95,7 +95,7 @@ def selected(data, alias=None):
     return alias
 
 
-def login(alias):
+def login(alias, *, on_url=None):
     from .oauth import authorize
 
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", alias):
@@ -103,7 +103,7 @@ def login(alias):
     with registry() as data:
         old = data["accounts"].get(alias, {})
         host = data["host"]
-    account = authorize(host, old)
+    account = authorize(host, old, on_url=on_url)
     with registry() as data:
         if data["accounts"].get(alias, {}) != old:
             raise RuntimeError("Account changed during sign-in. Retry.")

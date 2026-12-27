@@ -1,0 +1,109 @@
+import base64
+import threading
+import time
+from unittest.mock import Mock
+
+import pytest
+import requests
+
+from vlm_gateway import accounts, usage, web
+
+
+@pytest.fixture
+def site(tmp_path, monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(accounts, "ROOT", tmp_path / "profiles")
+    with accounts.registry() as data:
+        for name in ["A", "B"]:
+            data["accounts"][name] = dict(
+                email=name + "@example.com",
+                session=dict(access="private-test-credential"),
+            )
+        data["active"] = "A"
+    with web.ThreadingHTTPServer(("127.0.0.1", 0), web.Handler) as server:
+        server.login = web.Login()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        url = f"http://127.0.0.1:{server.server_port}"
+
+        def post(action, origin=url, **data):
+            return requests.post(
+                url + "/api/" + action,
+                json=data,
+                headers={"Origin": origin, "X-VLM": "1"},
+                timeout=3,
+            )
+
+        try:
+            yield url, post
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def test_dashboard(site):
+    url, post = site
+    assert "VLM-Gateway" in requests.get(url, timeout=3).text
+    assert requests.get(url + "/accounts.json", timeout=3).status_code == 404
+    assert post("switch", origin="http://other.invalid", name="B").status_code == 403
+    assert post("status").json()["active"] == "A"
+    assert post("switch", name="B").ok
+    assert post("quota", name="B", short=101, week=5).status_code == 400
+    assert post("quota", name="B", short=0, week=5).ok
+    usage.record(
+        "B",
+        "vision",
+        time.monotonic(),
+        True,
+        {"input_tokens": 20, "output_tokens": 2, "total_tokens": 22},
+    )
+    r = post("status", days=1)
+    assert "private-test-credential" not in r.text
+    result = r.json()
+    assert result["active"] == "B"
+    assert result["accounts"][1]["quota"]["short"] == 0
+    assert result["accounts"][0]["quota"] is None
+    assert result["points"][0]["t"] == result["rows"][0]["total"] == 22
+
+
+def test_multi(site, monkeypatch):
+    _, post = site
+    client = Mock()
+    client.generate.return_value = Mock(output_text="OK", usage=None)
+    client.models.list.return_value = [{"slug": "vision"}]
+    factory = Mock()
+    factory.return_value.__enter__ = Mock(return_value=client)
+    factory.return_value.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(web, "OpenAI", factory)
+    assert post("models", name="B").json()["models"] == ["vision"]
+    files = [b"first", b"second"]
+    parts = [base64.b64encode(x).decode() for x in files]
+    params = dict(name="B", model="vision", prompt="compare", images=parts)
+    assert post("ask", **params).json()["text"] == "OK"
+    client.generate.assert_called_once_with("compare", model="vision", images=files)
+    factory.assert_called_with(account="B")
+    params["images"] = parts * 5
+    assert post("ask", **params).status_code == 400
+    assert post("status").json()["active"] == "A"
+
+
+def test_login(site, monkeypatch):
+    _, post = site
+    done = threading.Event()
+
+    def login(name, on_url):
+        on_url("https://auth.openai.com/example")
+        done.wait(5)
+
+    monkeypatch.setattr(accounts, "login", login)
+    job = post("login", name="new").json()
+    try:
+        assert post("login", name="second").status_code == 400
+        assert post("poll", **job).json()["state"] == "waiting"
+    finally:
+        done.set()
+    for _ in range(20):
+        if post("poll", **job).json()["state"] == "done":
+            return
+        time.sleep(0.01)
+    pytest.fail("login did not finish")

@@ -36,6 +36,7 @@ def local(tmp_path, monkeypatch):
 
 
 def test_login(monkeypatch):
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     params = {}
 

@@ -1,0 +1,561 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) =>
+  String(s).replace(/[&<>"']/g, (x) => "&#" + x.charCodeAt(0) + ";");
+const fmt = (n) => (n == null ? "—" : n.toLocaleString("en-US"));
+let state = { accounts: [], rows: [] },
+  rows = [],
+  pictures = [],
+  timer,
+  latest = 0,
+  modelSeq = 0;
+function notice(t) {
+  clearTimeout(timer);
+  $("toast").textContent = t;
+  $("toast").hidden = false;
+  timer = setTimeout(() => ($("toast").hidden = true), 4800);
+}
+async function api(action, data = {}) {
+  const r = await fetch("/api/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-VLM": "1" },
+    body: JSON.stringify(data),
+  });
+  if (!r.headers.get("content-type")?.includes("application/json"))
+    throw Error("请求未完成，请检查本地服务或图片大小。");
+  const v = await r.json();
+  if (!r.ok) throw Error(v.error);
+  return v;
+}
+function terrain() {
+  const coords = (i, j) => {
+    const x = i * 12 + j * 4,
+      y = j * 5.7;
+    const bump = (a, b, w, h) =>
+      Math.exp(-(((x - a) / w) ** 2 + ((y - b) / h) ** 2));
+    return [
+      x,
+      90 +
+        y -
+        86 * bump(396, 41, 80, 48) -
+        45 * bump(215, 72, 85, 50) -
+        51 * bump(555, 85, 85, 60) +
+        8 * Math.cos(x / 47 + y / 56),
+    ];
+  };
+  let art = "";
+  const line = (pts) =>
+    '<polyline fill="none" stroke="#398361" stroke-opacity=".32" stroke-width=".7" points="' +
+    pts.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" ") +
+    '"/>';
+  for (let j = 0; j < 30; j++)
+    art += line(Array.from({ length: 61 }, (_, k) => coords(k - 10, j)));
+  for (let i = -10; i < 51; i++)
+    art += line(Array.from({ length: 30 }, (_, k) => coords(i, k)));
+  const route = [
+    [110, 143],
+    [217, 95],
+    [304, 127],
+    [396, 42],
+    [502, 92],
+  ];
+  art +=
+    '<polyline fill="none" stroke="#147157" stroke-width="2" stroke-dasharray="5 4" points="' +
+    route.join(" ") +
+    '"/>';
+  for (const [x, y] of route)
+    art +=
+      '<circle cx="' +
+      x +
+      '" cy="' +
+      y +
+      '" r="10" fill="#148366" opacity=".13"/><circle cx="' +
+      x +
+      '" cy="' +
+      y +
+      '" r="5" stroke="#fff" stroke-width="2" fill="#0a6b52"/>';
+  $("land").innerHTML = art;
+}
+function options(id, items, value) {
+  $(id).replaceChildren(...items.map(([v, label]) => new Option(label, v)));
+  if (items.some(([v]) => v === value)) $(id).value = value;
+}
+async function refresh() {
+  const seq = ++latest;
+  try {
+    const data = await api("status", {
+      days: Number($("period").value) || null,
+    });
+    if (seq !== latest) return;
+    state = data;
+    $("online").className = "status";
+    $("online").textContent = "本地服务在线";
+    const current = data.accounts.find((u) => u.name === data.active);
+    $("current").textContent = current?.name || "尚未选择账号";
+    $("subtitle").textContent =
+      current?.email || "连接 ChatGPT 后，使用套餐额度测试模型。";
+    $("first").textContent = data.accounts.length ? "切换账号" : "＋ 添加账号";
+    const names = data.accounts.map((u) => [u.name, u.name]);
+    options("scope", [["", "全部账号"], ...names], $("scope").value);
+    const who = $("who").value;
+    options(
+      "who",
+      data.accounts.filter((u) => u.signed).map((u) => [u.name, u.name]),
+      who || data.active,
+    );
+    if (who !== $("who").value && !$("test").hidden) loadModels();
+    render();
+  } catch (e) {
+    $("online").className = "status off";
+    $("online").textContent = "连接异常";
+    notice(e.message);
+  }
+}
+const sum = (rs, k) => rs.reduce((n, r) => n + (r[k] || 0), 0);
+function quota(u) {
+  const q = u.quota;
+  return (
+    [
+      ["5 小时剩余", q?.short],
+      ["每周剩余", q?.week],
+    ]
+      .map(
+        ([label, v]) =>
+          '<div class="q"><div class="bar">' +
+          label +
+          "<strong>" +
+          (v == null ? "未记录" : v + "%") +
+          '</strong></div><div class="track"><div style="width:' +
+          (v || 0) +
+          '%"></div></div></div>',
+      )
+      .join("") +
+    "<p>" +
+    (q
+      ? "手动记录 · " + new Date(q.at * 1000).toLocaleString()
+      : "需在官方页面查看后手动记录。") +
+    "</p>"
+  );
+}
+function btn(action, name, label, cls = "") {
+  return (
+    '<button data-action="' +
+    action +
+    '" data-name="' +
+    esc(name) +
+    '" class="' +
+    cls +
+    '">' +
+    label +
+    "</button>"
+  );
+}
+const official =
+  '<a href="https://chatgpt.com/codex/settings/usage" target="_blank" rel="noopener noreferrer">官方用量 ↗</a>';
+function render() {
+  const alias = $("scope").value;
+  const filter = (r) => !alias || alias === r.account;
+  rows = state.rows.filter(filter);
+  const calls = sum(rows, "calls"),
+    missing = sum(rows, "unmetered");
+  const val = (k) =>
+    rows.length && rows.every((r) => r[k] == null) ? "—" : fmt(sum(rows, k));
+  $("metrics").innerHTML = [
+    ["总 Token", val("total"), "未计量 " + fmt(missing) + " 次"],
+    ["输入 Token", val("input"), "其中缓存 " + val("cached")],
+    ["输出 Token", val("output"), "其中推理 " + val("reasoning")],
+    ["模型调用", fmt(calls), "失败 " + fmt(sum(rows, "failed")) + " 次"],
+  ]
+    .map(
+      ([a, b, c]) =>
+        '<article><span class="muted">' +
+        a +
+        '</span><b class="num">' +
+        b +
+        "</b><small>" +
+        c +
+        "</small></article>",
+    )
+    .join("");
+  const u = state.accounts.find((v) => v.name === (alias || state.active));
+  $("quota").innerHTML = u
+    ? "<strong>" +
+      esc(u.name) +
+      "</strong>" +
+      quota(u) +
+      '<div class="bar">' +
+      btn("quota", u.name, "记录额度") +
+      official +
+      "</div>"
+    : '<div class="blank">选择账号后可记录套餐剩余额度。</div>' + official;
+  $("cards").innerHTML =
+    state.accounts
+      .map((v) => {
+        const active = v.name === state.active;
+        const stats = state.rows.filter((r) => r.account === v.name);
+        return (
+          '<article><div class="bar"><h3>' +
+          esc(v.name) +
+          '</h3><span class="badge">' +
+          (active ? "当前默认" : v.signed ? "已保存" : "已注销") +
+          "</span></div><p>" +
+          esc(v.email) +
+          '</p><div class="bar">' +
+          esc($("period").selectedOptions[0].text) +
+          " · " +
+          fmt(sum(stats, "calls")) +
+          " 次<strong>" +
+          fmt(sum(stats, "total")) +
+          " Token</strong></div>" +
+          quota(v) +
+          '<div class="row">' +
+          (!active && v.signed
+            ? btn("switch", v.name, "设为默认", "primary")
+            : "") +
+          btn("quota", v.name, "记录额度") +
+          btn("login", v.name, "重新授权") +
+          (v.signed ? btn("logout", v.name, "注销", "link") : "") +
+          "</div></article>"
+        );
+      })
+      .join("") ||
+    '<article class="blank">还没有授权记录。点击「添加账号」开始。</article>';
+  const headers = [
+    "账号",
+    "模型",
+    "调用",
+    "失败",
+    "未计量",
+    "输入",
+    "缓存",
+    "输出",
+    "推理",
+    "总计",
+    "平均 ms",
+  ];
+  $("table").innerHTML = rows.length
+    ? "<table><thead><tr>" +
+      headers.map((h) => "<th>" + h + "</th>").join("") +
+      "</tr></thead><tbody>" +
+      rows
+        .map(
+          (r) =>
+            "<tr>" +
+            Object.values(r)
+              .map((v) => "<td>" + esc(fmt(v)) + "</td>")
+              .join("") +
+            "</tr>",
+        )
+        .join("") +
+      "</tbody></table>"
+    : '<div class="blank">所选时段内暂无模型调用</div>';
+  const hourly = $("period").value === "1",
+    n = hourly ? 24 : Number($("period").value) || 30;
+  const points = state.points.filter(filter);
+  const data = Array.from({ length: n }, (_, j) => {
+    const k = n - j - 1,
+      rs = points.filter((p) => p.bucket === k),
+      d = new Date(Date.now() - k * (hourly ? 36e5 : 864e5));
+    return [
+      hourly ? d.getHours() + ":00" : d.getMonth() + 1 + "/" + d.getDate(),
+      sum(rs, "i"),
+      sum(rs, "o"),
+    ];
+  });
+  const max = Math.max(1, ...data.map(([, i, o]) => i + o));
+  $("chart").previousElementSibling.querySelector("h3").textContent =
+    "Token 趋势" + ($("period").value ? "" : " · 近 30 天");
+  $("chart").innerHTML =
+    data
+      .map(
+        ([d, i, o], j) =>
+          '<div class="col" title="' +
+          d +
+          " · 输入 " +
+          fmt(i) +
+          " / 输出 " +
+          fmt(o) +
+          '"><div class="out" style="height:' +
+          (100 * o) / max +
+          '%"></div><div class="in" style="height:' +
+          (100 * i) / max +
+          '%"></div><span>' +
+          (n === 7 || j % Math.ceil(n / 6) === 0 ? d : "") +
+          "</span></div>",
+      )
+      .join("") +
+    (!points.length
+      ? '<div class="blank">暂无调用记录，运行一次测试后可查看趋势</div>'
+      : "");
+  $("download").disabled = !rows.length;
+}
+function tab(id) {
+  for (const sec of document.querySelectorAll("main section"))
+    sec.hidden = sec.id !== id;
+  for (const b of document.querySelectorAll("nav button"))
+    b.classList.toggle("active", b.dataset.tab === id);
+  if (id === "test") loadModels();
+}
+function modal(title, html) {
+  $("title").textContent = title;
+  $("fields").innerHTML = html + '<p id="error" role="alert"></p>';
+  if (!$("modal").open) $("modal").showModal();
+}
+let pending = null;
+function login(name = "") {
+  if (pending) {
+    showLink(pending);
+    return;
+  }
+  modal(
+    name ? "重新授权" : "添加 ChatGPT 账号",
+    '<label>本地别名<input id="alias" maxlength="48" placeholder="例如 main" value="' +
+      esc(name) +
+      '" ' +
+      (name ? "readonly" : "") +
+      '></label><p>使用字母、数字、下划线或短横线。授权成功会将该账号设为默认，并在本机保存可续期凭据。</p><button id="start" class="primary">继续使用 ChatGPT ↗</button>',
+  );
+  $("start").onclick = async () => {
+    const alias = $("alias").value.trim();
+    if (
+      !/^[a-zA-Z0-9_-]{1,48}$/.test(alias) ||
+      (!name && state.accounts.some((v) => v.name === alias))
+    ) {
+      $("error").textContent = "别名无效或已存在。";
+      return;
+    }
+    const popup = window.open("about:blank", "_blank");
+    if (popup) popup.opener = null;
+    $("start").disabled = true;
+    try {
+      pending = await api("login", { name: alias });
+      while (pending) {
+        const result = await api("poll", { job: pending.job });
+        if (result.state === "done") {
+          pending = null;
+          $("modal").close();
+          await refresh();
+          notice("授权成功，当前账号为 " + alias);
+          return;
+        }
+        if (result.state === "error")
+          throw Error("授权未完成或账号不匹配，请重试。");
+        if (result.url && !pending.url) {
+          pending.url = result.url;
+          if (popup) popup.location.replace(result.url);
+          showLink(pending);
+        }
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    } catch (e) {
+      pending = null;
+      popup?.close();
+      $("modal").close();
+      notice(e.message);
+    }
+  };
+}
+function showLink(p) {
+  modal(
+    "等待浏览器授权",
+    "<p>请在 5 分钟内完成授权。关闭此提示不会停止等待。</p>" +
+      (p.url
+        ? '<a target="_blank" rel="noopener noreferrer" href="' +
+          esc(p.url) +
+          '">打开 ChatGPT 授权页 ↗</a>'
+        : "正在启动…"),
+  );
+}
+async function action(type, name) {
+  if (type === "login") return login(name);
+  if (type === "quota") {
+    const q = state.accounts.find((v) => v.name === name).quota;
+    modal(
+      "记录剩余额度 · " + name,
+      "<p>请确认官方页面登录的是此账号。仅填写剩余百分比，留空将清除对应记录。</p>" +
+        official +
+        '<label>5 小时剩余 (%)<input id="short" type="number" min="0" max="100" value="' +
+        (q?.short ?? "") +
+        '"></label><label>每周剩余 (%)<input id="week" type="number" min="0" max="100" value="' +
+        (q?.week ?? "") +
+        '"></label><button class="primary" id="save">保存记录</button>',
+    );
+    $("save").onclick = async () => {
+      const read = (id) => ($(id).value === "" ? null : Number($(id).value));
+      if (!["short", "week"].every((id) => $(id).reportValidity())) return;
+      try {
+        await api("quota", { name, short: read("short"), week: read("week") });
+        $("modal").close();
+        await refresh();
+      } catch (e) {
+        $("error").textContent = e.message;
+      }
+    };
+    return;
+  }
+  if (
+    type === "logout" &&
+    !confirm("注销 " + name + " 的会话并清除本地令牌？将保留统计和注册记录。")
+  )
+    return;
+  try {
+    const r = await api(type, { name });
+    await refresh();
+    notice(
+      type === "switch"
+        ? "默认账号已切换"
+        : r.confirmed
+          ? "已注销"
+          : "本机已注销，远端撤销未确认。",
+    );
+  } catch (e) {
+    notice(e.message);
+  }
+}
+async function loadModels() {
+  const seq = ++modelSeq,
+    name = $("who").value;
+  options("model", [["", name ? "正在获取模型…" : "请先添加账号"]]);
+  if (!name) return;
+  try {
+    const r = await api("models", { name });
+    if (seq !== modelSeq) return;
+    options(
+      "model",
+      r.models.length ? r.models.map((m) => [m, m]) : [["", "无可用模型"]],
+    );
+  } catch (e) {
+    if (seq === modelSeq) {
+      options("model", [["", "获取失败"]]);
+      notice(e.message);
+    }
+  }
+}
+function preview() {
+  $("preview").replaceChildren();
+  pictures.forEach((f, i) => {
+    const b = document.createElement("button"),
+      img = new Image();
+    img.src = f.src;
+    img.alt = f.name;
+    b.title = "移除 " + f.name;
+    b.append(img, "图 " + (i + 1) + " ×");
+    b.onclick = () => {
+      pictures.splice(i, 1);
+      preview();
+    };
+    $("preview").append(b);
+  });
+}
+async function add(files) {
+  for (const f of files) {
+    if (
+      !["image/jpeg", "image/png", "image/webp"].includes(f.type) ||
+      pictures.length >= 8 ||
+      sum(pictures, "size") + f.size > 20971520
+    ) {
+      notice("仅支持 PNG、JPEG、WebP，最多 8 张，共 20 MB。");
+      break;
+    }
+    const src = await new Promise((ok, fail) => {
+      const reader = new FileReader();
+      reader.onload = () => ok(reader.result);
+      reader.onerror = fail;
+      reader.readAsDataURL(f);
+    });
+    pictures.push({ name: f.name, size: f.size, src });
+    preview();
+  }
+}
+$("files").onchange = (e) => {
+  add([...e.target.files]);
+  e.target.value = "";
+};
+$("drop").ondragover = (e) => e.preventDefault();
+$("drop").ondrop = (e) => {
+  e.preventDefault();
+  add([...e.dataTransfer.files]);
+};
+$("run").onclick = async () => {
+  const name = $("who").value,
+    model = $("model").value,
+    prompt = $("prompt").value.trim();
+  if (!name || !model || !prompt)
+    return notice("请选择账号、模型并填写提示词。");
+  $("run").disabled = $("clear").disabled = $("copy").disabled = true;
+  $("meta").textContent = name + " · " + model;
+  $("answer").textContent = "正在等待模型回复…";
+  try {
+    const r = await api("ask", {
+      name,
+      model,
+      prompt,
+      images: pictures.map((p) => p.src.split(",")[1]),
+    });
+    $("answer").textContent = r.text || "模型未返回文本";
+    $("copy").disabled = false;
+    $("meta").textContent +=
+      " · " +
+      r.seconds +
+      " s · 输入 " +
+      fmt(r.usage.input_tokens) +
+      " / 输出 " +
+      fmt(r.usage.output_tokens) +
+      " Token";
+  } catch (e) {
+    $("answer").textContent = e.message;
+  } finally {
+    $("run").disabled = $("clear").disabled = false;
+    refresh();
+  }
+};
+$("clear").onclick = () => {
+  pictures = [];
+  preview();
+  $("prompt").value = "";
+  $("meta").textContent = $("answer").textContent = "";
+  $("copy").disabled = true;
+};
+$("copy").onclick = async () => {
+  await navigator.clipboard.writeText($("answer").textContent);
+  notice("已复制");
+};
+$("download").onclick = () => {
+  const csv = [Object.keys(rows[0]), ...rows.map(Object.values)]
+    .map((row) =>
+      row
+        .map(
+          (v) =>
+            '"' +
+            String(v ?? "")
+              .replace(/^[=+@-]/, "'$&")
+              .replaceAll('"', '""') +
+            '"',
+        )
+        .join(","),
+    )
+    .join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv" }));
+  a.download = "vlm-usage.csv";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("who").onchange = $("reload").onclick = loadModels;
+$("refresh").onclick = $("period").onchange = refresh;
+$("scope").onchange = render;
+$("first").onclick = () => (state.accounts.length ? tab("users") : login());
+$("add").onclick = () => login();
+$("close").onclick = () => $("modal").close();
+document.onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const { tab: t, go, action: a, name } = b.dataset;
+  if (t || go) tab(t || go);
+  if (a) action(a, name);
+};
+terrain();
+refresh();
+setInterval(() => {
+  if (!document.hidden && !$("modal").open && !$("home").hidden) refresh();
+}, 30000);
