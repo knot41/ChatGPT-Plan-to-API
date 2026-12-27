@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vlm-gateway"
+version = "0.1.0"
+description = "Local ChatGPT plan client for multimodal research agents"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["openai>=1.99,<4", "httpx>=0.27,<1", "requests>=2.32", "PyJWT[crypto]>=2.8,<3"]
+[project.optional-dependencies]
+vision = ["Pillow>=10", "numpy>=1.24"]
+dev = ["pytest>=8", "ruff>=0.11", "build"]
+[project.scripts]
+vlm = "vlm_gateway.cli:main"
+[tool.setuptools]
+packages = ["vlm_gateway"]
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
