@@ -1,13 +1,13 @@
 # ChatGPT-Plan-to-API 使用指南
 
-[返回首页](../README.md)
+[返回首页](../README.md) · [安装或升级](../README.md#安装) · [本地 HTTP 接口](#本地-http-接口) · [图片传输](#图片传输)
 
 ## Web 控制台
 
-安装后在项目虚拟环境执行 `plan-api web`，浏览器打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。可用 `plan-api web --port 8800` 换端口。按 Ctrl+C 停止服务。请在可信的个人电脑使用，不要转发端口或暴露给其他用户。页面校验请求来源，但没有独立登录密码，本机其他进程能访问服务。
+安装后在虚拟环境执行 `plan-api web`，浏览器打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。可用 `plan-api web --port 8800` 换端口。按 Ctrl+C 停止服务。页面校验请求来源，但没有独立登录密码，本机其他进程能访问服务。仅在可信的单用户环境中运行。远程访问可按[连接指南](cockpit.md)通过 SSH 转发到本机回环地址，保持两端端口一致，勿对外开放。
 
 1. 在「账号管理」添加本地别名，点击「继续使用 ChatGPT」完成授权。若新窗口被拦截，使用弹窗中的授权链接。不同别名可在多个浏览器窗口同时授权，同名重开会替换旧任务。关闭授权对话框会取消等待，链接最长有效 5 分钟。网页和 CLI 使用同一份账号和统计数据。
-2. 在「用量概览」筛选账号和时间段。统计每 30 秒刷新，明细支持 CSV 导出。全部时间视图下，趋势图只绘制最近 30 天。
+2. 在「用量概览」筛选账号和时间段。概览页可见且未打开对话框时，每 30 秒刷新统计。这个间隔与 Cockpit Tools 的额度采样间隔相互独立。明细支持 CSV 导出。全部时间视图下，趋势图只绘制最近 30 天。
 3. 「套餐剩余额度」默认显示手动记录。先在官方用量页核对账号，再填写剩余百分比，留空清除记录。也可通过[可选的 Cockpit Tools 组件](cockpit.md)按账号同步 Codex 快照。
 4. 「模型测试」可单独指定已登录账号，选择模型并依次添加最多 8 张图片（共 20 MB）。点击运行后使用该账号额度，返回文本、耗时和 Token 数。服务不保存提示词和图片到统计库。
 
@@ -83,11 +83,12 @@ with OpenAI() as client:
 
 ## 本地 HTTP 接口
 
-仅在可信的单用户主机上运行。以下命令在当前终端生成临时本地密钥，后台服务和同一终端启动的客户端共享环境变量。不要将密钥提交到仓库。
+先按[快速开始](../README.md#快速开始)授权账号。仅在可信的单用户主机上运行。以下命令生成临时本地密钥（至少 24 个 ASCII 字母或数字），用于客户端访问本机服务。请在同一终端启动 Python 程序以继承环境变量。不要将密钥提交到仓库。
 
 ```bash
 export PLAN_PROXY_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 plan-api proxy --port 8767 --workers 4 &
+proxy_pid=$!
 ```
 
 ```python
@@ -102,8 +103,23 @@ with OpenAI(
     print(client.models.list())
 ```
 
-仅支持 GET /v1/models 和非流式 POST /v1/chat/completions，可发送文本和图片。支持 reasoning_effort，未实现流式 Chat、工具调用或 HTTP Responses 接口。仅监听 IPv4 回环地址，拒绝带 Origin 的网页请求。默认同时处理 4 个请求，可选 1 至 16。并发槽用完时返回 503，套餐或速率限制返回 429。上游可用并发量取决于服务端。不会因限额错误自动重放请求。用 `--account lab` 固定账号。
+- **接口** 仅支持 `GET /v1/models` 和非流式 `POST /v1/chat/completions`，可发送文本和图片，支持 `reasoning_effort`。未实现流式 Chat、工具调用或 HTTP Responses 接口。仅监听 IPv4 回环地址，拒绝带 Origin 的网页请求。
+- **并发** 默认同时处理 4 个请求，可选 1 至 16。并发槽用完时返回 503，套餐或速率限制返回 429。上游可用并发量取决于服务端。不会因限额错误自动重放请求。
+- **账号** 服务为每次请求创建客户端，因此切换默认账号后，下一次请求会使用新账号。启动时加上 `--account lab` 可固定账号。
+
+结束测试后，在启动服务的终端运行以下命令。
+
+```bash
+kill "$proxy_pid"
+unset PLAN_PROXY_KEY proxy_pid
+```
 
 ## 图片传输
 
-安装 vision 扩展后，调用 `client.generate(..., images=paths, lossless_webp=True)` 可尝试将小型 RGB 或 RGBA PNG 转为 WebP。只在解码后像素一致且文件变小时采用。默认保留原图。此选项只影响上传数据量，不保证节省 Token。
+普通图片输入可直接使用。需要无损 WebP 转换或 RGB 数组编码时，在 Wheel 下载目录安装 `vision` 扩展。
+
+```bash
+python -m pip install './chatgpt_plan_to_api-0.3.0-py3-none-any.whl[vision]'
+```
+
+源码安装可在仓库根目录执行 `python -m pip install -e '.[vision]'`。调用 `client.generate(..., images=paths, lossless_webp=True)` 可尝试将小型 RGB 或 RGBA PNG 转为 WebP。只在解码后像素一致且文件变小时采用。默认保留原图。此选项只影响上传数据量，不保证节省 Token。

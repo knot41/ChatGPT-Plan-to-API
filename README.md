@@ -2,7 +2,7 @@
 
 **通过 OpenAI 官方 OAuth 授权，使用 ChatGPT 订阅额度调用 Responses API。**
 
-[快速开始](#快速开始) · [Python 调用](#python-调用) · [Web 控制台](#web-控制台) · [使用指南](docs/guide.md)
+[最新 Release](https://github.com/knot41/ChatGPT-Plan-to-API/releases/latest) · [安装](#安装) · [快速开始](#快速开始) · [Python 调用](#python-调用) · [Web 控制台](#web-控制台) · [使用指南](docs/guide.md)
 
 ChatGPT-Plan-to-API 是一个面向 ChatGPT Plus 和 Pro 订阅用户的独立社区项目。符合条件的账号通过 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 授权后，即可从 Python、命令行或本地 Web 控制台调用模型，无需另行配置 API Key。
 
@@ -14,15 +14,25 @@ ChatGPT 订阅账号  →  浏览器授权  →  本地客户端  →  OpenAI Re
 
 > 符合条件的请求消耗授权账号的 ChatGPT 套餐额度。授权不会生成通用 API Key，也不会将订阅额度兑换成 API 平台余额。授权失效或额度不足时，客户端会返回错误，不会自动切换到按量计费的 API Key。
 
-## 快速开始
+## 安装
 
-需要 Python 3.10+、Linux 或 WSL，以及可以完成 ChatGPT 登录的浏览器。在仓库根目录运行以下命令。
+**[v0.3.0 更新说明](https://github.com/knot41/ChatGPT-Plan-to-API/releases/tag/v0.3.0)** · [下载 Wheel 安装包](https://github.com/knot41/ChatGPT-Plan-to-API/releases/download/v0.3.0/chatgpt_plan_to_api-0.3.0-py3-none-any.whl) · [下载完整源码 ZIP](https://github.com/knot41/ChatGPT-Plan-to-API/archive/refs/tags/v0.3.0.zip)
+
+在 Linux 或 WSL 中使用 Python 3.10+。首次授权需要浏览器。以下命令创建虚拟环境并直接从 GitHub 安装 v0.3.0，无需克隆仓库。升级已有环境时，激活该环境后执行最后一行即可。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
+python -m pip install --upgrade https://github.com/knot41/ChatGPT-Plan-to-API/releases/download/v0.3.0/chatgpt_plan_to_api-0.3.0-py3-none-any.whl
 ```
+
+已手动下载 Wheel 时，在下载目录执行 `python -m pip install --upgrade ./chatgpt_plan_to_api-0.3.0-py3-none-any.whl`。安装后运行 `plan-api --help` 检查命令是否可用。
+
+需要修改代码、运行示例或使用 Windows 辅助程序时，解压完整源码 ZIP。进入含 `pyproject.toml` 的目录，在已激活的虚拟环境中执行 `python -m pip install -e .` 即可以源码方式安装。使用 Cockpit Tools 同步额度时，请一并更新源码中的 [Windows 同步端](docs/cockpit.md)。
+
+## 快速开始
+
+以下命令在已激活的虚拟环境中执行。也可以直接启动 [Web 控制台](#web-控制台)完成授权和模型测试。
 
 ### 1. 授权订阅账号
 
@@ -87,7 +97,7 @@ with OpenAI(account="main") as client:
     print(result.output_text)
 ```
 
-更多示例见 [流式输出与 Chat Completions](docs/guide.md#openai-python-sdk-兼容范围) 和 [用图片决定下一步动作](docs/vln.md)。
+普通图片输入无需额外依赖。安装 [vision 扩展](docs/guide.md#图片传输)后，可用 `lossless_webp=True` 尝试无损压缩 PNG。更多示例见 [流式输出与 Chat Completions](docs/guide.md#openai-python-sdk-兼容范围) 和 [用图片决定下一步动作](docs/vln.md)。
 
 ## Web 控制台
 
@@ -104,12 +114,19 @@ plan-api web
 | 账号管理 | 添加、切换或注销账号，查看各自的授权状态 |
 | 模型测试 | 选择账号和模型，发送文本或多张图片，查看回复、耗时和 Token 数 |
 | 用量概览 | 按账号、模型和时间查看用量，导出 CSV，记录套餐剩余百分比 |
+| 系统设置（`--cockpit`） | 配置额度同步间隔和自动切号 |
 
 ## 接口与使用限制
 
 ### 接口兼容性
 
-Python 客户端支持同步 Responses 调用、流式输出和部分非流式 Chat Completions 用法。可用工具和采样参数受[套餐授权接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。Web 控制台端口仅供管理页面使用。需要接入现有 OpenAI SDK 客户端时，可单独启动 [本地 Chat Completions 接口](docs/guide.md#本地-http-接口)。
+| 接入方式 | 适用场景 |
+| --- | --- |
+| [Python 客户端](#python-调用) · `from plan_api import OpenAI` | 直接调用 Responses、读取流式输出或发送非流式 Chat Completions 请求，无需启动本地服务 |
+| [本地 HTTP 接口](docs/guide.md#本地-http-接口) · `plan-api proxy` | 保留现有 `from openai import OpenAI`，设置本地密钥和 `base_url="http://127.0.0.1:8767/v1"`。仅支持模型列表和非流式 Chat Completions（文本、多图） |
+| [Web 控制台](#web-控制台) · `plan-api web` | 默认端口 8765，仅供浏览器管理和测试 |
+
+HTTP 服务默认允许 4 个并发请求，可用 `--workers` 调整为 1 至 16。实际可用并发量取决于上游服务。可用工具和采样参数受[套餐授权接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。
 
 ### 用量统计
 
@@ -123,7 +140,9 @@ Windows 连接面板也可以单独管理 SSH 隧道。离开目标网络后，�
 
 ### 多账号管理
 
-默认在创建客户端时绑定账号。可选的 Cockpit 自动切号会让未固定账号的客户端在请求前重新检查默认账号和额度。可以用 `OpenAI(account="main")` 显式指定账号。每个账号独立授权，额度不会合并。
+Python 客户端默认在创建时绑定账号。HTTP 服务每次请求都会新建客户端，可用 `plan-api proxy --account main` 固定账号。每个账号独立授权，额度不会合并。
+
+[自动切号与等待](docs/cockpit.md#自动切号与等待)默认关闭。开启自动切号后，未固定账号的客户端会在请求前检查额度快照。没有可用候选时，可在 Python 中设置 `wait_for_quota=True` 等待新快照。上游返回限额错误时不会跨账号重试。
 
 ### 本地数据与安全
 

@@ -11,7 +11,7 @@
 ## 准备
 
 1. 在受信任的单用户环境启动网关。远程使用时，网关需自行保持运行。先按[使用指南](guide.md)完成网关授权。Web 授权与控制台共用端口，SSH 转发需保持本地与远端端口一致。CLI 授权仍使用临时回调端口。
-2. Windows 需 Python 3.10+ 和标准库。把源码仓库的 `tools/windows` 整个目录复制到当前用户可写的本地文件夹。辅助程序随源码提供，不包含在 Python wheel 中。
+2. Windows 需 Python 3.10+ 和标准库。解压 [v0.3.0 完整源码 ZIP](https://github.com/knot41/ChatGPT-Plan-to-API/archive/refs/tags/v0.3.0.zip)，把 `tools/windows` 整个目录复制到当前用户可写的本地文件夹。Wheel 和 Python 源码发行包（`chatgpt_plan_to_api-0.3.0.tar.gz`）均不含辅助程序。升级时保留本机的 `connection.json`，同步更新网关和 Windows 脚本。
 3. SSH 模式需要 Windows OpenSSH。配置本机 SSH Host 别名，用常规 SSH 核验主机密钥，并确认 `ssh -o BatchMode=yes my-server true` 可非交互登录。公网或其他局域网访问需要已有的可信网络路线，连接程序不会开公网端口。
 4. 使用额度同步时，在 Windows 上安装 Cockpit Tools，并在其中登录对应账号。CLI 需支持 JSON 格式的 Codex 账号列表和额度刷新。已验证版本为 1.6.9。
 
