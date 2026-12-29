@@ -7,11 +7,12 @@
 #settings small{display:block;color:var(--muted);font-weight:400;font-size:13px}
 #settings input[type=checkbox]{appearance:none;flex:none;width:40px;height:23px;border-radius:20px;background:#c6d2ce;cursor:pointer;padding:3px;border:0;margin:0}
 #settings input:checked{background:var(--green)}
-#settings input:before{content:"";display:block;background:white;border-radius:50%;height:17px;width:17px}
+#settings input[type=checkbox]:before{content:"";display:block;background:white;border-radius:50%;height:17px;width:17px}
 #settings input:checked:before{transform:translateX(17px)}
 #settings :disabled{opacity:.55;cursor:default}
 #settings .summary{background:#e4f3eb;display:flex;gap:16px;flex-wrap:wrap;justify-content:space-between}
 #settings select{width:auto}
+#probeModel{width:55%;min-width:0}
 #settings .row{flex-wrap:wrap}
 @media(max-width:850px){#settings .gridPrefs{grid-template-columns:1fr}}
 @media(max-width:960px){nav{gap:9px}.top{gap:15px}nav button{white-space:nowrap}}
@@ -22,7 +23,7 @@
 <div><small>同步端</small><strong id="bridge">正在连接</strong></div>
 <div><small>已开启同步</small><strong id="enrolled">—</strong></div>
 <div><small>自动切号</small><strong id="autoSwitchState">—</strong></div>
-<div><small>最佳可用候选</small><strong id="bestCandidate">—</strong></div>
+<div><small>备用账号</small><strong id="bestCandidate">—</strong></div>
 <div><small>最近采样</small><strong id="lastSample">—</strong></div>
 <div><small>下次查询</small><strong id="dueAt">—</strong></div>
 </article>
@@ -31,6 +32,8 @@
 <label>额度数据源<select id="source"><option value="cockpit">Cockpit Tools</option><option value="manual">手动记录</option></select></label>
 <label><span>自动同步<small>仅同步已开启的账号，暂停后仍可立即同步。</small></span><input type="checkbox" id="auto"></label>
 <label><span>自动切号<small>未指定账号的客户端在请求前检查额度。5 小时或周额度归零时优先选择周剩余最多的可用账号。等待恢复需在客户端开启。</small></span><input type="checkbox" id="autoSwitch"></label>
+<label>验证模型<input id="probeModel" type="text" maxlength="128" placeholder="填入可用模型标识" autocomplete="off"></label>
+<label><span>到期验证备用账号<small>仅验证已开启同步的备用账号。每次发送一条真实请求并消耗额度。与定时同步独立，默认关闭。</small></span><input type="checkbox" id="autoProbe"></label>
 <label>同步间隔<select id="minutes"><option value="1">1 分钟</option><option value="5">5 分钟</option><option value="10">10 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option></select></label>
 <small>按唯一邮箱自动匹配。切换到手动记录后保留绑定，暂停 Cockpit 查询。</small>
 <button class="link" data-go="users">管理同步账号 →</button>

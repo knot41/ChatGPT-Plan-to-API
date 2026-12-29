@@ -112,6 +112,8 @@ def login(alias, *, on_url=None):
 
 def activate(data, alias, kind):
     previous = data.get("active")
+    if previous != alias:
+        data["accounts"][alias]["switched_in_at"] = time.time()
     if previous and previous != alias:
         data["last_change"] = dict(
             previous=previous, current=alias, kind=kind, at=time.time()
@@ -159,14 +161,21 @@ def record_outcome(alias, started, outcome):
             or started < max(user.get("authorized_at", 0), user.get("outcome_at", 0))
         ):
             return
-        user["outcome_at"] = started
-        if outcome == "authentication":
-            user["oauth_invalid"] = True
-        elif outcome == "plan_limit":
-            user["api_limit_at"] = time.time()
-        elif outcome == "ok":
-            user.pop("oauth_invalid", None)
-            user.pop("api_limit_at", None)
+        apply_outcome(user, started, outcome, time.time())
+
+
+def apply_outcome(user, started, outcome, now):
+    user["outcome_at"] = started
+    if outcome == "authentication":
+        user["oauth_invalid"] = True
+    elif outcome == "plan_limit":
+        user["api_limit_at"] = now
+        user["limit_window_start"] = user.get("switched_in_at", 0)
+    elif outcome == "ok":
+        user.pop("oauth_invalid", None)
+        if user.pop("api_limit_at", None):
+            user["verified_at"] = now
+        user.pop("limit_window_start", None)
 
 
 def switch(alias):

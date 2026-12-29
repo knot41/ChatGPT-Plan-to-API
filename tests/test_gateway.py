@@ -362,3 +362,18 @@ def test_recheck_respects_sync_preference(enabled):
     with a.registry() as d:
         assert (d["cockpit"]["other"]["next"] == 0) is enabled
         assert d["cockpit"]["first"]["next"] == now + 120
+
+
+def test_standby_check_uses_pinned_sdk_and_ledger(wire):
+    from vlm_gateway import cockpit, recovery, usage
+
+    with a.registry() as d:
+        d["cockpit"] = {"other": dict(email="mock@example.org")}
+        d["sync_settings"] = {"probe_model": "example", "auto_switch": True}
+    result = cockpit.cockpit("probe", {"name": "other"})
+    assert result["status"] == "ok" and result["tokens"] == 15
+    assert len(wire) == 1 and wire[0].headers["Authorization"] == "Bearer other"
+    assert usage.report("other")[0]["total"] == 15
+    with a.registry() as d:
+        assert d["active"] == "first"
+        assert not recovery.due(d, "other", time.time(), manual=True)

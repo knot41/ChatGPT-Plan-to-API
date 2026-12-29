@@ -1,12 +1,20 @@
 """Optional Cockpit quota snapshots, independent of manual entries."""
 
+import re
 import time
 import uuid
 
-from . import accounts
+from . import accounts, recovery
 
 last_seen = 0
-DEFAULT = dict(source="cockpit", auto=True, minutes=5, auto_switch=False)
+DEFAULT = dict(
+    source="cockpit",
+    auto=True,
+    minutes=5,
+    auto_switch=False,
+    auto_probe=False,
+    probe_model="",
+)
 
 
 def _prefs(data):
@@ -15,9 +23,8 @@ def _prefs(data):
     return merged
 
 
-def evaluate(data, alias, now=None):
+def _measured(data, alias, now):
     """Evaluate freshness and remaining quota windows for one account."""
-    now = time.time() if now is None else now
     prefs = _prefs(data)
     entry = data.get("cockpit", {}).get(alias, {})
     user = data.get("accounts", {}).get(alias, {})
@@ -68,14 +75,66 @@ def evaluate(data, alias, now=None):
     )
 
 
+def evaluate(data, alias, now=None):
+    now = time.time() if now is None else now
+    info = _measured(data, alias, now)
+    user = data["accounts"].get(alias, {})
+    entry = data.get("cockpit", {}).get(alias)
+    if (
+        _prefs(data)["source"] != "cockpit"
+        or user.get("oauth_invalid")
+        or not user.get("session")
+    ):
+        return info
+    sample = entry.get("sample", {}) if valid(user, entry) else {}
+    plan = recovery.forecast(user, sample, now)
+    if plan:
+        info["forecast"] = plan
+    verified = user.get("verified_at", 0)
+    if (
+        plan
+        and plan["at"] > now
+        and (
+            plan["source"] in ("week", "week_sample", "sample")
+            or (
+                sample.get("short", {}).get("value") == 0
+                and sample.get("at", 0) >= verified
+                and plan["source"] == "cockpit"
+            )
+        )
+    ):
+        info["state"] = "empty"
+    if (
+        valid(user, entry)
+        and not user.get("api_limit_at")
+        and verified
+        and now < verified + recovery.WINDOW
+        and (not plan or plan["at"] > now)
+        and (info["state"] != "empty" or sample.get("at", 0) < verified)
+    ):
+        if info["state"] != "ready" or not info.get("week"):
+            info.update(state="verified", verified_at=verified)
+    if (
+        user.get("probe", {}).get("status") == "running"
+        and now - user["probe"]["started"] < recovery.GRACE
+    ):
+        info["checking"] = True
+    return info
+
+
 def select_best_account(data, now=None, exclude=None):
-    """Pick signed-in account with short > 0 and week > 0, maximizing (week, short)."""
+    """Prefer measured weekly and short balances, then recent verified calls."""
     now = time.time() if now is None else now
     candidates = []
+    verified = []
     for alias, user in data.get("accounts", {}).items():
         if alias == exclude or not user.get("session"):
             continue
         info = evaluate(data, alias, now)
+        if info.get("checking"):
+            continue
+        if info["state"] == "verified":
+            verified.append((-info["verified_at"], alias, info))
         if (
             info["state"] == "ready"
             and info.get("short", 0) > 0
@@ -83,26 +142,33 @@ def select_best_account(data, now=None, exclude=None):
         ):
             candidates.append((info["week"], info["short"], alias, info))
     if not candidates:
+        if verified:
+            _, alias, info = min(verified)
+            return alias, info
         return None, None
     candidates.sort(key=lambda item: (-item[0], -item[1], item[2]))
     _, _, best_alias, best_info = candidates[0]
     return best_alias, best_info
 
 
-def earliest_short_reset(data, now=None):
-    """Earliest future 5-hour reset timestamp among accounts whose weekly quota > 0."""
-    now = time.time() if now is None else now
-    resets = []
-    for alias, user in data.get("accounts", {}).items():
-        if not user.get("session"):
+def pending_reset(data, now, exclude=None):
+    waiting = []
+    for alias in data["accounts"]:
+        if alias == exclude:
             continue
         info = evaluate(data, alias, now)
-        if info.get("short") != 0 or info.get("week", 0) <= 0:
-            continue
-        short_reset = info["resets"].get("short")
-        if type(short_reset) in (int, float) and short_reset > now:
-            resets.append(short_reset)
-    return min(resets) if resets else None
+        plan = info.get("forecast")
+        if info["state"] == "empty" and plan and plan["at"] > now:
+            waiting.append((plan["at"], alias, plan["source"]))
+    if waiting:
+        at, alias, source = min(waiting)
+        return dict(at=at, name=alias, source=source)
+    return None
+
+
+def earliest_short_reset(data, now=None):
+    pending = pending_reset(data, time.time() if now is None else now)
+    return pending["at"] if pending else None
 
 
 def auto_switch_if_needed(now=None, force=False, recovering=False):
@@ -119,7 +185,9 @@ def auto_switch_if_needed(now=None, force=False, recovering=False):
         if info.get("reason") == "authentication":
             raise RuntimeError("Reauthorize the selected account with plan-api login.")
         if info["state"] != "empty" and (
-            not recovering or (info.get("week", 0) > 0 and info.get("short", 0) > 0)
+            not recovering
+            or info["state"] == "verified"
+            or (info.get("week", 0) > 0 and info.get("short", 0) > 0)
         ):
             return dict(status="ok", account=current, snapshot=info)
         best, best_info = select_best_account(data, now=now)
@@ -145,7 +213,7 @@ def auto_switch_if_needed(now=None, force=False, recovering=False):
                 ):
                     continue
                 sample = entry.get("sample", {})
-                if evaluate(data, alias, now)["state"] == "unknown" or sample.get(
+                if _measured(data, alias, now)["state"] == "unknown" or sample.get(
                     "at", 0
                 ) <= user.get("api_limit_at", -1):
                     entry.update(next=0, recheck_at=now)
@@ -178,8 +246,11 @@ def auto_switch_status(data=None):
         enabled=enabled,
         state=state,
         active=active,
+        pending=None if best else pending_reset(data, now, exclude=active),
         best_candidate=(
-            dict(name=best, short=best_info["short"], week=best_info["week"])
+            dict(name=best, verified_at=best_info["verified_at"])
+            if best and best_info["state"] == "verified"
+            else dict(name=best, short=best_info["short"], week=best_info["week"])
             if best
             else None
         ),
@@ -211,6 +282,24 @@ def decorate(users):
                 and valid(data["accounts"].get(user["name"], {}), entry)
                 and user["email"] == entry["email"]
             ):
+                now = time.time()
+                profile = data["accounts"][user["name"]]
+                probe = profile.get("probe", {})
+                if probe:
+                    user["probe"] = {
+                        k: probe[k]
+                        for k in ("model", "status", "at", "tokens")
+                        if k in probe
+                    }
+                    if probe["status"] == "running" and not info.get("checking"):
+                        user["probe"]["status"] = "temporary"
+                if info.get("forecast"):
+                    user["forecast"] = info["forecast"]
+                user["canProbe"] = recovery.due(data, user["name"], now, manual=True)
+                if info.get("checking"):
+                    user["health"] = "checking"
+                elif info["state"] == "verified":
+                    user["health"] = "verified"
                 if user["health"] == "saved":
                     if entry.get("error"):
                         user["health"] = "sync_error"
@@ -249,6 +338,8 @@ def snapshot(p, now):
 
 def cockpit(action, p):
     global last_seen
+    if action == "probe":
+        return recovery.check(p["name"], manual=True)
     now = int(time.time())
     with accounts.registry() as data:
         entries = data.setdefault("cockpit", {})
@@ -272,6 +363,15 @@ def cockpit(action, p):
             )
         if action == "save":
             auto_sw = p.get("auto_switch", prefs["auto_switch"])
+            auto_probe = p.get("auto_probe", prefs["auto_probe"])
+            model = p.get("probe_model", prefs["probe_model"])
+            if (
+                type(auto_probe) is not bool
+                or not isinstance(model, str)
+                or (model and not re.fullmatch(r"[a-zA-Z0-9_.:-]{1,128}", model))
+                or (auto_probe and not model)
+            ):
+                raise ValueError
             if (
                 p["source"] not in ("manual", "cockpit")
                 or type(p["auto"]) is not bool
@@ -285,6 +385,8 @@ def cockpit(action, p):
                 auto=p["auto"],
                 minutes=p["minutes"],
                 auto_switch=auto_sw,
+                auto_probe=auto_probe,
+                probe_model=model,
             )
             if updated != prefs:
                 for e in enabled:

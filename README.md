@@ -30,7 +30,7 @@ python -m pip install --upgrade https://github.com/knot41/ChatGPT-Plan-to-API/re
 
 需要修改代码、运行示例或使用 Windows 辅助程序时，解压完整源码 ZIP。进入含 `pyproject.toml` 的目录，在已激活的虚拟环境中执行 `python -m pip install -e .` 即可以源码方式安装。使用 Cockpit Tools 同步额度时，请一并更新源码中的 [Windows 同步端](docs/cockpit.md)。
 
-> 下文描述当前分支。v0.3.0 发布后新增的账号健康提示、模型筛选、完整历史趋势、账本备份和本地费率估算需从当前分支安装。在仓库根目录执行 `python -m pip install -e .`。已发布版本的说明见 [v0.3.0 使用指南](https://github.com/knot41/ChatGPT-Plan-to-API/blob/v0.3.0/docs/guide.md)。
+> 下文描述当前分支。v0.3.0 发布后新增的备用账号验证、重置时间预估、账号健康提示、模型筛选、完整历史趋势、账本备份和本地费率估算需从当前分支安装。在仓库根目录执行 `python -m pip install -e .`。已发布版本的说明见 [v0.3.0 使用指南](https://github.com/knot41/ChatGPT-Plan-to-API/blob/v0.3.0/docs/guide.md)。
 
 ## 快速开始
 
@@ -116,7 +116,7 @@ plan-api web
 | 账号管理 | 添加、切换或注销账号，查看授权与同步状态、最近一次调用和默认账号切换记录 |
 | 模型测试 | 选择账号和模型，发送文本或多张图片，查看回复、耗时和 Token 数 |
 | 用量概览 | 按账号、模型和时段筛选趋势及明细，导出 CSV，可选按本地费率估算费用 |
-| 系统设置（`--cockpit`） | 配置额度同步间隔和自动切号 |
+| 系统设置（`--cockpit`） | 配置额度同步间隔、自动切号和可选的备用账号验证 |
 
 ## 接口与使用限制
 
@@ -144,7 +144,9 @@ Windows 连接面板也可以单独管理 SSH 隧道。离开目标网络后，�
 
 Python 客户端默认在创建时绑定账号。HTTP 服务每次请求都会新建客户端，可用 `plan-api proxy --account main` 固定账号。每个账号独立授权，额度不会合并。
 
-[自动切号与等待](docs/cockpit.md#自动切号与等待)默认关闭。开启自动切号后，未固定账号的客户端会在请求前检查额度快照。没有可用候选时，可在 Python 中设置 `wait_for_quota=True` 等待新快照。上游返回限额错误时不会跨账号重试。
+[自动切号与等待](docs/cockpit.md#自动切号与等待)默认关闭。开启自动切号后，未固定账号的客户端会在请求前检查额度快照。没有可用候选时，可在 Python 中设置 `wait_for_quota=True` 等待新快照或成功验证。上游返回限额错误时不会跨账号重试。
+
+[备用账号验证](docs/cockpit.md#备用账号验证)默认关闭。设置验证模型后，可以手动验证，也可选择在预计重置后自动验证。**每次验证都会发出真实模型请求并消耗套餐额度**。验证成功只能说明该次调用可用，无法推断剩余百分比。
 
 ### 本地数据与安全
 

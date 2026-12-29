@@ -304,4 +304,12 @@ def serve(port, cockpit=False):
             f"ChatGPT-Plan-to-API  http://127.0.0.1:{server.server_port}  (Ctrl+C to stop)",
             flush=True,
         )
-        server.serve_forever()
+        stop = threading.Event()
+        if cockpit:
+            from .recovery import worker
+
+            threading.Thread(target=worker, args=(stop,), daemon=True).start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()

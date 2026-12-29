@@ -1,6 +1,12 @@
+const probeLabels = {
+  running: "验证中", ok: "调用成功", plan_limit: "已达套餐限额", temporary: "暂时无法验证",
+  rate_limit: "请求受限", permission: "无模型权限", authentication: "需重新授权",
+  skip: "当前无需验证或尚在冷却", superseded: "账号状态已变化，结果已忽略", busy: "已有验证在进行"
+};
 function syncButtons(u) {
   if (u.manualOnly) return btn("quota", u.name, "记录额度");
   if (u.cockpit) return (!u.cockpit.next ? '<button disabled>同步中…</button>' : btn("cockpit-refresh", u.name, "立即同步")) +
+    (u.canProbe ? btn("cockpit-probe", u.name, "验证 API") : "") +
     btn("cockpit-off", u.name, "关闭同步", "link");
   return (u.signed ? btn("cockpit-on", u.name, "开启 Cockpit 同步") : "") +
     btn("quota", u.name, "记录额度");
@@ -8,6 +14,14 @@ function syncButtons(u) {
 
 async function syncAction(type, name) {
   try {
+    if (type === "cockpit-probe") {
+      if (!confirm("将使用备用账号 " + name + " 发送一次真实模型请求，消耗该账号的套餐额度。继续吗？")) return;
+      notice("正在验证 " + name);
+      const result = await api(type, {name});
+      notice(probeLabels[result.status] || "验证结束");
+      await refresh();
+      return;
+    }
     await api(type, {name});
     await refresh();
     notice(type === "cockpit-off" ? "已关闭同步，恢复手动记录" : "刷新已排队，完成后自动更新");
@@ -36,7 +50,14 @@ function syncQuota(u) {
       '</strong></div><div class="track"><div style="width:' + (v ?? 0) +
       '%"></div></div>' + (w?.reset && !expired ? '<small>重置于 ' + date(w.reset) + '</small>' : '') + '</div>';
   }).join("");
-  return bars + "<p>Cockpit Tools" + (q ? " · " + date(q.at) : "") +
+  const f = u.forecast, p = u.probe;
+  const sources = {week:"每周窗口", week_sample:"周额度采样", sample:"额度采样", cockpit:"同步端",
+    verified:"上次验证", limit:"上次触限", switch:"切换时间", recheck:"延迟复查"};
+  const forecast = f ? "<small>" + (f.source === "recheck" ? "预计复查" : "预计重置") +
+    " · " + date(f.at) + "（" + sources[f.source] + "）" + (f.at <= now ? " · 已到期，待确认" : "") + "</small>" : "";
+  const probe = p ? "<small>最近验证 · " + esc(p.model) + " · " + date(p.at) + " · " +
+    (probeLabels[p.status] || "未知") + (p.tokens == null ? "" : " · " + fmt(p.tokens) + " Token") + "</small>" : "";
+  return bars + forecast + probe + "<p>Cockpit Tools" + (q ? " · " + date(q.at) : "") +
     (q && (now - q.at > c.ttl || c.error || now - c.seen > 100) ? " · 历史快照" : "") +
     (status ? "<br>" + status : "") + "</p>";
 }
@@ -57,6 +78,7 @@ const prefDate = t => t ? new Date(t * 1000).toLocaleString() : "—";
 function controls() {
   const manual = $("source").value === "manual";
   $("auto").disabled = manual;
+  $("autoProbe").disabled = $("probeModel").disabled = manual;
   if ($("autoSwitch")) $("autoSwitch").disabled = manual;
   $("minutes").disabled = manual || !$("auto").checked;
   $("savePrefs").disabled = !prefsReady || !edited;
@@ -72,9 +94,11 @@ async function loadPrefs(reset=false) {
     if ($("autoSwitchState") && s.auto_switch) {
       const st = s.auto_switch;
       $("autoSwitchState").textContent = !st.enabled ? "已关闭" : st.state === "reauthorize" ? "需重新授权" : st.state === "waiting_recovery" ? "暂无可用候选" : "已开启";
-      $("bestCandidate").textContent = st.best_candidate
-        ? `${st.best_candidate.name}（周 ${st.best_candidate.week}% / 5h ${st.best_candidate.short}%）`
-        : "暂无可用账号";
+      const candidate = st.best_candidate;
+      $("bestCandidate").textContent = candidate
+        ? candidate.verified_at ? candidate.name + " · 接口已验证" :
+          candidate.name + "（周 " + candidate.week + "% / 5h " + candidate.short + "%）"
+        : st.pending ? st.pending.name + " · 预计 " + prefDate(st.pending.at) : "暂无可用账号";
     }
     $("lastSample").textContent = prefDate(s.last);
     $("dueAt").textContent = !active ? "手动记录" : !s.count ? "—" : !s.online ? "等待连接" :
@@ -84,6 +108,8 @@ async function loadPrefs(reset=false) {
       $("source").value = s.prefs.source;
       $("auto").checked = s.prefs.auto;
       if ($("autoSwitch")) $("autoSwitch").checked = !!s.prefs.auto_switch;
+      $("autoProbe").checked = s.prefs.auto_probe;
+      $("probeModel").value = s.prefs.probe_model;
       $("minutes").value = s.prefs.minutes;
       edited = false;
     }
@@ -98,10 +124,12 @@ async function loadPrefs(reset=false) {
 }
 document.addEventListener("DOMContentLoaded", () => {
 if (!$("settings")) return;
-$("settings").onchange = () => { edited = true; $("saveNote").textContent = "尚未保存"; controls(); };
+$("probeModel").oninput = $("settings").onchange = () => { edited = true; $("saveNote").textContent = "尚未保存"; controls(); };
 $("reloadPrefs").onclick = () => { $("saveNote").textContent = ""; loadPrefs(true); };
 $("savePrefs").onclick = async () => {
-  const p = {source:$("source").value, auto:$("auto").checked, auto_switch:$("autoSwitch") ? $("autoSwitch").checked : false, minutes:Number($("minutes").value)};
+  const model = $("probeModel").value.trim();
+  if ($("autoProbe").checked && !model) return notice("请先填写验证模型标识");
+  const p = {auto_probe:$("autoProbe").checked, probe_model:model, source:$("source").value, auto:$("auto").checked, auto_switch:$("autoSwitch") ? $("autoSwitch").checked : false, minutes:Number($("minutes").value)};
   try {
     $("savePrefs").disabled = true;
     await api("cockpit-save",p);

@@ -173,7 +173,9 @@ class Responses:
             outcome = failure_kind(exc)
             raise
         finally:
-            if ok or outcome in ("authentication", "plan_limit"):
+            if self.client._track_outcome and (
+                ok or outcome in ("authentication", "plan_limit")
+            ):
                 try:
                     accounts.record_outcome(alias, started, "ok" if ok else outcome)
                 except OSError:
@@ -262,6 +264,7 @@ class OpenAI:
         poll_interval=15,
         quota_wait_timeout=3600,
     ):
+        self._track_outcome = True
         self._pinned_account = account
         self.auto_switch = auto_switch
         self.wait_for_quota = wait_for_quota

@@ -182,9 +182,9 @@ function render() {
     const kind = { login: "授权", manual: "手动", auto: "自动" }[change.kind];
     activity.push(`最近切换 · ${change.previous} → ${change.current}（${kind}）· ${stamp(change.at)}`);
   }
-  if (autoSwitch?.enabled) activity.push("备用账号 · " + (autoSwitch.best_candidate?.name || "暂无可用候选"));
+  if (autoSwitch?.enabled) activity.push("备用账号 · " + (autoSwitch.best_candidate?.name || (autoSwitch.pending ? autoSwitch.pending.name + " · 预计 " + stamp(autoSwitch.pending.at) + " 重置" : "暂无可用候选")));
   $("activity").textContent = activity.join("　｜　");
-  const health = { saved: "凭据已保存", signed_out: "已注销", oauth: "授权异常，请重新授权",
+  const health = { checking: "正在验证接口", verified: "接口已验证 · 余额未知", saved: "凭据已保存", signed_out: "已注销", oauth: "授权异常，请重新授权",
     limit: "上次请求遇到套餐限额", ready: "额度快照已恢复", renew: "下次请求时刷新凭据",
     stale: "额度快照待更新", sync_error: "额度同步失败", empty: "快照显示额度已用尽" };
   const calls = sum(rows, "calls"),
