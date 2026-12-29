@@ -6,7 +6,148 @@ import uuid
 from . import accounts
 
 last_seen = 0
-DEFAULT = dict(source="cockpit", auto=True, minutes=5)
+DEFAULT = dict(source="cockpit", auto=True, minutes=5, auto_switch=False)
+
+
+def _prefs(data):
+    merged = dict(DEFAULT)
+    merged.update(data.get("sync_settings", {}))
+    return merged
+
+
+def evaluate(data, alias, now=None):
+    """Evaluate freshness and remaining quota windows for one account."""
+    now = time.time() if now is None else now
+    prefs = _prefs(data)
+    entry = data.get("cockpit", {}).get(alias, {})
+    user = data.get("accounts", {}).get(alias, {})
+    sample = entry.get("sample", {})
+    ttl = max(180, prefs["minutes"] * 120)
+    if (
+        prefs["source"] != "cockpit"
+        or entry.get("error")
+        or not user.get("session")
+        or not user.get("email")
+        or entry.get("email") != user.get("email")
+        or not -120 <= now - sample.get("at", 0) <= ttl
+    ):
+        return {"state": "unknown"}
+    values = {}
+    resets = {}
+    for window in ("short", "week"):
+        item = sample.get(window, {})
+        value = item.get("value")
+        reset = item.get("reset")
+        if reset:
+            resets[window] = reset
+        if (
+            type(value) in (int, float)
+            and 0 <= value <= 100
+            and (not reset or reset > now)
+        ):
+            values[window] = value
+    exhausted = [k for k, v in values.items() if v == 0]
+    state = "empty" if exhausted else ("ready" if "short" in values else "unknown")
+    return dict(
+        state=state, at=sample["at"], exhausted=exhausted, resets=resets, **values
+    )
+
+
+def select_best_account(data, now=None, exclude=None):
+    """Pick signed-in account with short > 0 and week > 0, maximizing (week, short)."""
+    now = time.time() if now is None else now
+    candidates = []
+    for alias, user in data.get("accounts", {}).items():
+        if alias == exclude or not user.get("session"):
+            continue
+        info = evaluate(data, alias, now)
+        if (
+            info["state"] == "ready"
+            and info.get("short", 0) > 0
+            and info.get("week", 0) > 0
+        ):
+            candidates.append((info["week"], info["short"], alias, info))
+    if not candidates:
+        return None, None
+    candidates.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    _, _, best_alias, best_info = candidates[0]
+    return best_alias, best_info
+
+
+def earliest_short_reset(data, now=None):
+    """Earliest future 5-hour reset timestamp among accounts whose weekly quota > 0."""
+    now = time.time() if now is None else now
+    resets = []
+    for alias, user in data.get("accounts", {}).items():
+        if not user.get("session"):
+            continue
+        info = evaluate(data, alias, now)
+        if info.get("short") != 0 or info.get("week", 0) <= 0:
+            continue
+        short_reset = info["resets"].get("short")
+        if type(short_reset) in (int, float) and short_reset > now:
+            resets.append(short_reset)
+    return min(resets) if resets else None
+
+
+def auto_switch_if_needed(now=None, force=False, recovering=False):
+    """If active account's quota snapshot is empty, switch to best available account."""
+    now = time.time() if now is None else now
+    with accounts.registry() as data:
+        prefs = _prefs(data)
+        if prefs["source"] != "cockpit" or (
+            not force and not prefs.get("auto_switch", False)
+        ):
+            return dict(status="disabled", account=data.get("active"))
+        current = accounts.selected(data)
+        info = evaluate(data, current, now)
+        if info["state"] != "empty" and (
+            not recovering or (info.get("week", 0) > 0 and info.get("short", 0) > 0)
+        ):
+            return dict(status="ok", account=current, snapshot=info)
+        best, best_info = select_best_account(data, now=now)
+        if best is not None:
+            data["active"] = best
+            return dict(
+                status="switched",
+                from_account=current,
+                account=best,
+                snapshot=best_info,
+            )
+        return dict(
+            status="waiting_recovery",
+            account=current,
+            next_reset=earliest_short_reset(data, now=now),
+        )
+
+
+def auto_switch_status(data=None):
+    now = time.time()
+    if data is None:
+        with accounts.registry() as loaded:
+            return auto_switch_status(loaded)
+    prefs = _prefs(data)
+    enabled = prefs["source"] == "cockpit" and bool(prefs.get("auto_switch", False))
+    active = data.get("active")
+    best, best_info = select_best_account(data, now=now)
+    active_info = evaluate(data, active, now) if active else {"state": "unknown"}
+    if not enabled:
+        state = "disabled"
+    elif active_info["state"] == "empty" and best is None:
+        state = "waiting_recovery"
+    else:
+        state = "ready"
+    return dict(
+        enabled=enabled,
+        state=state,
+        active=active,
+        best_candidate=(
+            dict(name=best, short=best_info["short"], week=best_info["week"])
+            if best
+            else None
+        ),
+        next_reset=earliest_short_reset(data, now=now),
+    )
 
 
 def valid(user, entry):
@@ -20,7 +161,7 @@ def valid(user, entry):
 
 def decorate(users):
     with accounts.registry() as data:
-        prefs = data.get("sync_settings", DEFAULT)
+        prefs = _prefs(data)
         for user in users:
             entry = data.get("cockpit", {}).get(user["name"])
             if prefs["source"] == "manual":
@@ -31,10 +172,12 @@ def decorate(users):
                 and user["email"] == entry["email"]
             ):
                 user["cockpit"] = {
-                    k: entry[k] for k in ("sample", "next", "error") if k in entry
+                    k: entry[k]
+                    for k in ("sample", "next", "error", "started")
+                    if k in entry
                 }
                 user["cockpit"]["seen"] = last_seen
-                user["cockpit"]["ttl"] = max(600, prefs["minutes"] * 120)
+                user["cockpit"]["ttl"] = max(180, prefs["minutes"] * 120)
                 user["cockpit"]["auto"] = prefs["auto"]
 
 
@@ -62,7 +205,7 @@ def cockpit(action, p):
     now = int(time.time())
     with accounts.registry() as data:
         entries = data.setdefault("cockpit", {})
-        prefs = data.get("sync_settings", DEFAULT)
+        prefs = _prefs(data)
         enabled = [
             e for n, e in entries.items() if valid(data["accounts"].get(n, {}), e)
         ]
@@ -72,34 +215,48 @@ def cockpit(action, p):
                 online=bool(last_seen and now - last_seen < 100),
                 seen=last_seen,
                 count=len(enabled),
+                started=max((e.get("started", 0) for e in enabled), default=0),
                 last=max(
                     (e.get("sample", {}).get("at", 0) for e in enabled), default=0
                 ),
                 due=min((e.get("next", 0) for e in enabled), default=0),
                 errors=sum(bool(e.get("error")) for e in enabled),
+                auto_switch=auto_switch_status(data),
             )
         if action == "save":
+            auto_sw = p.get("auto_switch", prefs["auto_switch"])
             if (
                 p["source"] not in ("manual", "cockpit")
                 or type(p["auto"]) is not bool
+                or type(auto_sw) is not bool
                 or type(p["minutes"]) is not int
                 or p["minutes"] not in (1, 5, 10, 15, 30, 60)
             ):
                 raise ValueError
-            updated = {k: p[k] for k in DEFAULT}
+            updated = dict(
+                source=p["source"],
+                auto=p["auto"],
+                minutes=p["minutes"],
+                auto_switch=auto_sw,
+            )
             if updated != prefs:
                 for e in enabled:
-                    e.update(
-                        next=now if updated["auto"] else now + updated["minutes"] * 60,
-                        ticket=uuid.uuid4().hex,
-                    )
+                    if prefs["source"] != updated["source"]:
+                        e.pop("started", None)
+                        e["ticket"] = uuid.uuid4().hex
+                    if not e.get("started") and any(
+                        updated[k] != prefs[k] for k in ("source", "minutes", "auto")
+                    ):
+                        e["next"] = (
+                            0 if updated["auto"] else now + updated["minutes"] * 60
+                        )
                 data["sync_settings"] = updated
             return {}
         if action == "now":
             if prefs["source"] != "cockpit":
                 raise ValueError
             for e in enabled:
-                e.update(next=0, ticket=uuid.uuid4().hex)
+                e["next"] = 0
             return {}
         if action == "jobs":
             last_seen = now
@@ -108,6 +265,8 @@ def cockpit(action, p):
                 entries.items(), key=lambda pair: pair[1].get("next", 0)
             ):
                 if not valid(data["accounts"].get(name, {}), entry):
+                    continue
+                if now - entry.get("started", 0) < 95:
                     continue
                 if prefs["source"] == "cockpit" and (
                     entry.get("next") == 0
@@ -129,7 +288,14 @@ def cockpit(action, p):
         elif not valid(user, entry):
             raise ValueError
         elif action == "refresh":
-            entry.update(next=0, ticket=uuid.uuid4().hex)
+            entry["next"] = 0
+        elif action == "start" and p["ticket"] == entry["ticket"]:
+            if now - entry.get("started", 0) < 95 or (
+                entry.get("next") and (not prefs["auto"] or now < entry["next"])
+            ):
+                raise ValueError
+            entry.update(started=now, next=0, ticket=uuid.uuid4().hex)
+            return {"ticket": entry["ticket"]}
         elif action == "push" and p["ticket"] == entry["ticket"]:
             error = p.get("error")
             if error is None:
@@ -139,8 +305,11 @@ def cockpit(action, p):
                 entry["sample"] = latest
             elif error not in ("match", "cli", "window"):
                 raise ValueError
+            started = entry.pop("started", now)
             entry.update(
-                error=error, next=now + prefs["minutes"] * 60, ticket=uuid.uuid4().hex
+                error=error,
+                next=max(now + 10, (now if error else started) + prefs["minutes"] * 60),
+                ticket=uuid.uuid4().hex,
             )
         else:
             raise ValueError

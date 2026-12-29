@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import secrets
 import sqlite3
 import threading
@@ -9,8 +10,9 @@ import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
-from . import OpenAI, accounts, usage
+from . import OpenAI, accounts, oauth, usage
 
 STATIC = Path(__file__).with_name("static")
 FILES = {
@@ -76,31 +78,100 @@ def message(exc):
 
 
 class Login:
-    def __init__(self):
-        self.lock = threading.Lock()
+    def __init__(self, port=8765):
+        self.redirect = f"http://127.0.0.1:{port}/auth/callback"
+        self.lock = threading.RLock()
         self.jobs = {}
+        self.pending = {}
+
+    def end(self, key, reason):
+        item = self.pending.pop(key)
+        self.jobs[key] = (reason, time.monotonic() + 90)
+        return item
+
+    def sweep(self):
+        with self.lock:
+            now = time.monotonic()
+            for k, item in list(self.pending.items()):
+                if now >= min(item["deadline"], item["lease"]):
+                    self.end(k, "expired")
+            self.jobs = {k: v for k, v in self.jobs.items() if v[1] > now}
 
     def start(self, name):
-        if not self.lock.acquire(False):
-            raise RuntimeError("busy")
-        key = secrets.token_urlsafe(24)
-        self.jobs.clear()
-        self.jobs[key] = {"state": "starting"}
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,48}", name):
+            raise ValueError
+        with self.lock:
+            self.sweep()
+            for k, item in list(self.pending.items()):
+                if item["name"] == name:
+                    self.end(k, "replaced")
+            if len(self.pending) >= 12:
+                raise ValueError
+            with accounts.registry() as d:
+                state, url, context = oauth.begin(
+                    d["host"], d["accounts"].get(name, {}), self.redirect
+                )
+            now = time.monotonic()
+            key = secrets.token_urlsafe(32)
+            self.pending[key] = dict(
+                name=name,
+                csrf=state,
+                url=url,
+                context=context,
+                deadline=now + 300,
+                lease=now + 100,
+            )
+            return {"job": key}
 
-        def run():
-            def ready(url):
-                self.jobs[key] = {"state": "waiting", "url": url}
+    def poll(self, key, cancel=False):
+        with self.lock:
+            self.sweep()
+            if key in self.pending and cancel:
+                self.end(key, "cancelled")
+            item = self.pending.get(key)
+            if not item:
+                return {"state": self.jobs.get(key, ("expired",))[0]}
+            item["lease"] = time.monotonic() + 100
+            if not item["url"]:
+                return {"state": "processing"}
+            return {"state": "waiting", "url": item["url"]}
 
-            try:
-                accounts.login(name, on_url=ready)
-                self.jobs[key] = {"state": "done"}
-            except Exception:
-                self.jobs[key] = {"state": "error"}
-            finally:
-                self.lock.release()
-
-        threading.Thread(target=run, daemon=True).start()
-        return {"job": key}
+    def receive(self, params):
+        with self.lock:
+            self.sweep()
+            key = next(
+                (
+                    k
+                    for k, v in self.pending.items()
+                    if v["csrf"] and v["csrf"] == params.get("state")
+                ),
+                None,
+            )
+            if not key:
+                return False
+            item = self.pending[key]
+            item["csrf"] = item["url"] = None
+            if "error" in params or not params.get("code"):
+                self.end(key, "denied")
+                return True
+        try:
+            result = oauth.finish(item["context"], params)
+            with self.lock:
+                self.sweep()
+                if key not in self.pending:
+                    return False
+                with accounts.registry() as d:
+                    name = item["name"]
+                    if d["accounts"].get(name, {}) != item["context"][0]:
+                        raise RuntimeError("Registration changed")
+                    d["accounts"][name] = result
+                    d["active"] = name
+                self.end(key, "done")
+        except Exception:  # noqa: BLE001 - never expose OAuth details to the browser
+            with self.lock:
+                if key in self.pending:
+                    self.end(key, "error")
+        return True
 
 
 def dispatch(login, path, p):
@@ -113,9 +184,10 @@ def dispatch(login, path, p):
         result = snapshot(p.get("days", 7))
         if getattr(login, "cockpit", False):
             cockpit.decorate(result["accounts"])
+            result["autoSwitch"] = cockpit.auto_switch_status()
         return result
-    if path == "/api/poll":
-        return login.jobs.get(p["job"], {"state": "error"})
+    if path in ("/api/poll", "/api/cancel"):
+        return login.poll(p["job"], cancel=path == "/api/cancel")
     name = p["name"]
     if not isinstance(name, str) or not name:
         raise ValueError
@@ -183,6 +255,18 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
 
     def do_GET(self):
+        url = urlsplit(self.path)
+        if self.valid() and url.path == "/auth/callback":
+            params = parse_qs(url.query, keep_blank_values=True)
+            ok = all(
+                len(v) == 1 for v in params.values()
+            ) and self.server.login.receive({k: v[0] for k, v in params.items()})
+            msg = (
+                "已接收回调，请返回控制台查看授权结果。"
+                if ok
+                else "链接已失效，请重新授权。"
+            )
+            return self.send_body(200 if ok else 410, "text/plain", msg.encode())
         if not self.valid() or self.path not in FILES:
             return self.send_error(404)
         file, typ = FILES[self.path]
@@ -225,9 +309,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_body(code, "application/json", json.dumps(result).encode())
 
 
+class ConsoleServer(ThreadingHTTPServer):
+    def service_actions(self):
+        self.login.sweep()
+
+
 def serve(port, cockpit=False):
-    with ThreadingHTTPServer(("127.0.0.1", port), Handler) as server:
-        server.login = Login()
+    with ConsoleServer(("127.0.0.1", port), Handler) as server:
+        server.login = Login(server.server_port)
         server.login.cockpit = cockpit
         print(
             f"ChatGPT-Plan-to-API  http://127.0.0.1:{server.server_port}  (Ctrl+C to stop)",

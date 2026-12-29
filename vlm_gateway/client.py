@@ -14,10 +14,40 @@ from openai.types.chat import ChatCompletion
 from . import accounts, usage
 
 
-def image_part(path, detail="auto"):
+def _smaller_webp(data):
+    from io import BytesIO
+
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(data)) as image:
+            if (
+                image.mode not in ("RGB", "RGBA")
+                or image.info.keys() & {"icc_profile", "exif", "transparency"}
+                or image.width * image.height > 8_000_000
+                or getattr(image, "is_animated", False)
+            ):
+                return data
+            out = BytesIO()
+            image.save(out, "WEBP", lossless=True, method=1, exact=True)
+            if out.tell() < len(data):
+                with Image.open(out) as check:
+                    if (
+                        image.convert("RGBA").tobytes()
+                        == check.convert("RGBA").tobytes()
+                    ):
+                        return out.getvalue()
+    except (OSError, ValueError, KeyError):
+        pass
+    return data
+
+
+def image_part(path, detail="auto", *, lossless_webp=False):
     data = path if isinstance(path, bytes) else Path(path).read_bytes()
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        mime = "png"
+        if lossless_webp and len(data) <= 1500000:
+            data = _smaller_webp(data)
+        mime = "webp" if data.startswith(b"RIFF") else "png"
     elif data.startswith(b"\xff\xd8\xff"):
         mime = "jpeg"
     elif data.startswith(b"RIFF") and data[8:12] == b"WEBP":
@@ -71,6 +101,7 @@ class Responses:
     def _events(self, model, items, opts):
         start = time.monotonic()
         ok = False
+        alias = self.client._request_account()
         metering = None
         try:
 
@@ -84,7 +115,7 @@ class Responses:
                     **opts,
                 )
 
-            with self.client.authorized(send) as events:
+            with self.client._send_for(alias, send) as events:
                 for event in events:
                     if event.type in (
                         "response.completed",
@@ -107,12 +138,15 @@ class Responses:
                             )
                         ok = True
                         yield event
+                        # Drain any remaining SSE frames so httpx can reuse keep-alive connections.
+                        for _ in events:
+                            pass
                         return
                     yield event
             raise RuntimeError("Stream ended before response.completed")
         finally:
             try:
-                usage.record(self.client.account, model, start, ok, metering)
+                usage.record(alias, model, start, ok, metering)
             except (sqlite3.Error, OSError):
                 warnings.warn(
                     "Usage was not saved. Check disk space and permissions.",
@@ -185,10 +219,32 @@ class Completions:
 
 
 class OpenAI:
-    def __init__(self, *, account=None, timeout=180):
+    def __init__(
+        self,
+        *,
+        account=None,
+        timeout=180,
+        auto_switch=None,
+        wait_for_quota=False,
+        poll_interval=15,
+        quota_wait_timeout=3600,
+    ):
+        self._pinned_account = account
+        self.auto_switch = auto_switch
+        self.wait_for_quota = wait_for_quota
+        if poll_interval <= 0 or quota_wait_timeout <= 0:
+            raise ValueError("Quota polling and wait timeout must be positive")
+        self.poll_interval = poll_interval
+        self.quota_wait_timeout = quota_wait_timeout
         with accounts.registry() as data:
             self.account = accounts.selected(data, account)
-        self._http = httpx.Client(timeout=timeout, follow_redirects=False)
+        self._http = httpx.Client(
+            timeout=timeout,
+            follow_redirects=False,
+            limits=httpx.Limits(
+                max_connections=100, max_keepalive_connections=20, keepalive_expiry=120
+            ),
+        )
         self._sdk = openai.OpenAI(
             api_key="oauth-only",
             base_url=accounts.API,
@@ -200,8 +256,37 @@ class OpenAI:
         self.chat = SimpleNamespace(completions=Completions(self.responses))
         self.models = SimpleNamespace(list=self.list_models)
 
+    def _request_account(self):
+        if self._pinned_account is not None or self.auto_switch is False:
+            return self.account
+        from . import cockpit
+
+        deadline = time.monotonic() + self.quota_wait_timeout
+        recovering = False
+        while True:
+            decision = cockpit.auto_switch_if_needed(
+                force=self.auto_switch is True, recovering=recovering
+            )
+            if decision["status"] == "disabled":
+                return self.account
+            if decision["status"] in ("switched", "ok"):
+                self.account = decision["account"]
+                return decision["account"]
+            if not self.wait_for_quota:
+                raise RuntimeError(
+                    "No eligible replacement account with fresh quota data."
+                )
+            recovering = True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Quota recovery timed out")
+            time.sleep(min(self.poll_interval, remaining))
+
     def authorized(self, send):
-        token = accounts.access(self.account)
+        return self._send_for(self._request_account(), send)
+
+    def _send_for(self, alias, send):
+        token = accounts.access(alias)
         try:
             return send(token)
         except openai.AuthenticationError:
@@ -209,7 +294,7 @@ class OpenAI:
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 401:
                 raise
-        return send(accounts.access(self.account, rejected=token))
+        return send(accounts.access(alias, rejected=token))
 
     def list_models(self):
         def send(token):
@@ -226,9 +311,11 @@ class OpenAI:
             m for m in self.authorized(send)["models"] if m.get("visibility") == "list"
         ]
 
-    def generate(self, prompt, *, model, images=(), detail="auto", **opts):
+    def generate(
+        self, prompt, *, model, images=(), detail="auto", lossless_webp=False, **opts
+    ):
         parts = [dict(type="input_text", text=prompt)]
-        parts.extend(image_part(p, detail) for p in images)
+        parts.extend(image_part(p, detail, lossless_webp=lossless_webp) for p in images)
         return self.responses.create(
             model=model, input=[dict(role="user", content=parts)], **opts
         )

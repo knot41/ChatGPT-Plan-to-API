@@ -8,10 +8,10 @@ import re
 import socket
 import subprocess
 import time
-from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from threading import Thread
 
 import desktop
 import panel
@@ -42,11 +42,16 @@ def post(port, action, **payload):
 
 
 def push(cli, port, job):
+    start = time.monotonic()
+    claim = post(port, "cockpit-start", name=job["name"], ticket=job["ticket"])
     try:
         result = fetch(cli, job["email"])
     except Exception:
         result = {"error": "cli"}
-    post(port, "cockpit-push", name=job["name"], ticket=job["ticket"], **result)
+    post(port, "cockpit-push", name=job["name"], ticket=claim["ticket"], **result)
+    logging.info(
+        "Quota %s in %.1fs", result.get("error", "updated"), time.monotonic() - start
+    )
 
 
 def ssh_command(config, port):
@@ -109,6 +114,33 @@ def jobs(config, port):
     return post(port, "cockpit-jobs")["jobs"]
 
 
+def sync_due(tasks, cli, port, work):
+    """Start one independent query per due account, including late arrivals."""
+    for name, thread in list(tasks.items()):
+        if not thread.is_alive():
+            del tasks[name]
+
+    def run(job):
+        try:
+            push(cli, port, job)
+        except Exception as exc:
+            logging.warning("Quota transfer failed: %s", type(exc).__name__)
+
+    started = 0
+    for job in work:
+        name = job["name"]
+        if len(tasks) >= 4:
+            break
+        if name in tasks:
+            continue
+        thread = Thread(target=run, args=(job,), daemon=False)
+        thread.start()
+        tasks[name] = thread
+        started += 1
+    if started:
+        logging.info("Quota dispatched=%d active=%d", started, len(tasks))
+
+
 def supervise(config, launcher=ssh_command, read_jobs=jobs):
     port = config.get("port", 8765)
     local = config.get("panel", 8766)
@@ -120,8 +152,8 @@ def supervise(config, launcher=ssh_command, read_jobs=jobs):
     panel.start(local, port)
     logging.info("Local panel ready on port %d", local)
     delay = 5
-    task = None
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    tasks = {}
+    try:
         while not desktop.STOP.exists():
             while panel.paused.is_set() and not desktop.STOP.exists():
                 panel.state.update(phase="paused", due=0)
@@ -155,19 +187,14 @@ def supervise(config, launcher=ssh_command, read_jobs=jobs):
                         )
                         delay = 5
                         failures = 0
-                        if task and task.done():
-                            if task.exception():
-                                logging.warning("Quota transfer failed")
-                            task = None
-                        if task is None and work:
-                            task = pool.submit(push, config["cli"], port, work[0])
+                        sync_due(tasks, config.get("cli"), port, work)
                     except Exception as exc:
                         failures += 1
                         logging.warning("Heartbeat failed: %s", type(exc).__name__)
                         panel.state.update(phase="connecting")
                         if failures >= 2:
                             break
-                    wait(2 if failures else 10, tunnel)
+                    wait(2, tunnel)
             except OSError as exc:
                 logging.warning("Launch failed: %s", type(exc).__name__)
             finally:
@@ -185,6 +212,9 @@ def supervise(config, launcher=ssh_command, read_jobs=jobs):
             while not interrupted() and not desktop.settings()["reconnect"]:
                 panel.state.update(phase="offline", due=0)
                 time.sleep(0.5)
+    finally:
+        for thread in tasks.values():
+            thread.join()
 
 
 def main(config=None, launcher=ssh_command, read_jobs=jobs):

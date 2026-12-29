@@ -309,70 +309,82 @@ function modal(title, html) {
   if (!$("modal").open) $("modal").showModal();
 }
 let pending = null;
-function login(name = "") {
-  if (pending) {
-    showLink(pending);
-    return;
+function discard(p) {
+  if (!p || pending !== p) return;
+  pending = null;
+  if (p.job) {
+    fetch("/api/cancel", {
+      method: "POST", keepalive: true,
+      headers: {"Content-Type":"application/json","X-VLM":"1"},
+      body: JSON.stringify({job:p.job})
+    }).catch(()=>{});
   }
-  modal(
-    name ? "重新授权" : "添加 ChatGPT 账号",
-    '<label>本地别名<input id="alias" maxlength="48" placeholder="例如 main" value="' +
-      esc(name) +
-      '" ' +
-      (name ? "readonly" : "") +
-      '></label><p>使用字母、数字、下划线或短横线。授权成功会将该账号设为默认，并在本机保存可续期凭据。</p><button id="start" class="primary">继续使用 ChatGPT ↗</button>',
-  );
+  try { p.popup?.close(); } catch {}
+}
+window.addEventListener("pagehide", () => discard(pending));
+$("modal").addEventListener("close", () => {
+  if (!$("modal").open) discard(pending);
+});
+function login(name = "") {
+  if (pending) return;
+  modal(name ? "重新授权" : "添加 ChatGPT 账号",
+    '<label>账号别名<input id="alias" maxlength="48" placeholder="例如 main" value="'+esc(name)+'" '+(name?'readonly':'')+'></label>'+
+    '<p>不同别名可在多个窗口并行授权。使用相同别名重新开始会取消之前未完成的授权。</p>'+
+    '<p>凭据将保存在运行控制台的系统账号下。若多人共用此系统账号，请勿授权。</p>'+
+    '<button id="start" class="primary">继续使用 ChatGPT ↗</button>');
   $("start").onclick = async () => {
-    const alias = $("alias").value.trim();
-    if (
-      !/^[a-zA-Z0-9_-]{1,48}$/.test(alias) ||
-      (!name && state.accounts.some((v) => v.name === alias))
-    ) {
-      $("error").textContent = "别名无效或已存在。";
-      return;
+    const alias=$("alias").value.trim();
+    if (!/^[a-zA-Z0-9_-]{1,48}$/.test(alias) || (!name && state.accounts.some(v=>v.name===alias))) {
+      $("error").textContent="别名无效或已存在。";return;
     }
-    const popup = window.open("about:blank", "_blank");
-    if (popup) popup.opener = null;
-    $("start").disabled = true;
+    const p={popup:window.open("about:blank","_blank")};
+    pending=p;
+    if(p.popup) p.popup.opener=null;
+    $("start").disabled=true;
     try {
-      pending = await api("login", { name: alias });
-      while (pending) {
-        const result = await api("poll", { job: pending.job });
-        if (result.state === "done") {
-          pending = null;
+      const {job}=await api("login",{name:alias});
+      if(pending!==p){await api("cancel",{job});return;}
+      p.job=job;
+      while(pending===p) {
+        const result=await api("poll",{job});
+        if(pending!==p)return;
+        if(result.state==="done"){
+          pending=null;
           $("modal").close();
           await refresh();
-          notice("授权成功，当前账号为 " + alias);
-          return;
+          notice(alias+" 授权成功");return;
         }
-        if (result.state === "error")
-          throw Error("授权未完成或账号不匹配，请重试。");
-        if (result.url && !pending.url) {
-          pending.url = result.url;
-          if (popup) popup.location.replace(result.url);
-          showLink(pending);
+        if(result.state==="processing"){
+          $("fields").textContent="已收到回调，正在验证账号…";
+        } else if(result.state==="waiting"){
+          if(!p.started){
+            p.started=true;
+            modal("等待授权 · "+alias,
+              '<p>请在 5 分钟内完成授权。关闭此对话框将取消本次请求。</p>'+
+              '<a id="again" target="_blank" rel="noopener noreferrer" href="'+esc(result.url)+'">重新打开授权页 ↗</a><br>'+
+              '<button class="primary" id="abortLogin">取消授权</button>');
+            $("abortLogin").onclick=()=>$("modal").close();
+            $("again").onclick=()=>{p.manual=true;};
+            if(p.popup&&!p.popup.closed)p.popup.location.replace(result.url);
+          }
+          if(!p.manual && p.popup?.closed && document.hasFocus()){
+            p.closedAt ??= Date.now();
+            if(Date.now()-p.closedAt>4000) throw Error("授权窗口已关闭，本次等待已取消。");
+          } else p.closedAt=null;
+        } else {
+          throw Error(({replaced:"同一别名已在其他窗口重新开始，本次链接已失效。",
+            cancelled:"本次授权已取消。",expired:"本次授权已过期，请重新开始。",
+            denied:"未同意授权，已结束本次等待。"})[result.state] || "授权未完成或账号不匹配，请重试。");
         }
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise(r=>setTimeout(r,1200));
       }
-    } catch (e) {
-      pending = null;
-      popup?.close();
-      $("modal").close();
-      notice(e.message);
+    }catch(e){
+      if(pending!==p)return;
+      discard(p);$("modal").close();notice(e.message);
     }
   };
 }
-function showLink(p) {
-  modal(
-    "等待浏览器授权",
-    "<p>请在 5 分钟内完成授权。关闭此提示不会停止等待。</p>" +
-      (p.url
-        ? '<a target="_blank" rel="noopener noreferrer" href="' +
-          esc(p.url) +
-          '">打开 ChatGPT 授权页 ↗</a>'
-        : "正在启动…"),
-  );
-}
+
 async function action(type, name) {
   if ($("settings") && type.startsWith("cockpit-")) return syncAction(type, name);
   if (type === "login") return login(name);

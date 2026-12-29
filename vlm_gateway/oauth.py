@@ -10,64 +10,29 @@ import jwt
 from .accounts import API, AUTH, PLAN, credentials, exchange
 
 
-def authorize(host, old, *, on_url=None):
+def begin(host, old, redirect):
     state, nonce, verifier = [secrets.token_urlsafe(48) for _ in range(3)]
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
-    result = {}
+    params = dict(
+        client_id=old.get("client_id", "dynamic_agent_client"),
+        ext_agent_host_id=host,
+        response_type="code",
+        redirect_uri=redirect,
+        resource=API,
+        state=state,
+        nonce=nonce,
+        scope="openid profile email offline_access resource.invoke " + PLAN,
+        code_challenge_method="S256",
+        code_challenge=challenge.decode().rstrip("="),
+    )
+    if not old:
+        params["agent_name_hint"] = "ChatGPT-Plan-to-API"
+    url = AUTH + "/api/accounts/authorize?" + urlencode(params)
+    return state, url, (old, nonce, verifier, redirect)
 
-    class Callback(BaseHTTPRequestHandler):
-        def setup(self):
-            super().setup()
-            self.connection.settimeout(5)
 
-        def log_message(self, *args):
-            pass
-
-        def do_GET(self):
-            url = urlsplit(self.path)
-            params = parse_qs(url.query)
-            if url.path != "/auth/callback" or params.get("state") != [state]:
-                self.send_error(400)
-                return
-            result.update({k: v[0] for k, v in params.items() if len(v) == 1})
-            self.send_response(200)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.end_headers()
-            self.wfile.write(
-                b"Callback received. Return to the WSL terminal for results."
-            )
-
-    with HTTPServer(("127.0.0.1", 0), Callback) as server:
-        redirect = f"http://127.0.0.1:{server.server_port}/auth/callback"
-        params = dict(
-            client_id=old.get("client_id", "dynamic_agent_client"),
-            ext_agent_host_id=host,
-            response_type="code",
-            redirect_uri=redirect,
-            resource=API,
-            state=state,
-            nonce=nonce,
-            scope="openid profile email offline_access resource.invoke " + PLAN,
-            code_challenge_method="S256",
-            code_challenge=challenge.decode().rstrip("="),
-        )
-        if not old:
-            params["agent_name_hint"] = "ChatGPT-Plan-to-API"
-        url = AUTH + "/api/accounts/authorize?" + urlencode(params)
-        if on_url:
-            on_url(url)
-        else:
-            print(
-                "Continue with ChatGPT · 在本机浏览器打开以下完整链接，5 分钟内完成授权"
-            )
-            print(url, flush=True)
-        server.timeout = 1
-        deadline = time.monotonic() + 300
-        while not result and time.monotonic() < deadline:
-            server.handle_request()
-    if not result:
-        raise RuntimeError("未收到回调，请检查浏览器是否能连接 WSL 的 127.0.0.1 端口。")
+def finish(context, result):
+    old, nonce, verifier, redirect = context
     if "error" in result:
         raise RuntimeError("授权未完成 " + result["error"])
     cid = result.get("client_id", old.get("client_id"))
@@ -100,3 +65,48 @@ def authorize(host, old, *, on_url=None):
         email=claims.get("email", "-"),
         session=credentials(tokens),
     )
+
+
+def authorize(host, old, *, on_url=None):
+    result = {}
+
+    class Callback(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            params = parse_qs(url.query)
+            if url.path != "/auth/callback" or params.get("state") != [state]:
+                self.send_error(400)
+                return
+            result.update({k: v[0] for k, v in params.items() if len(v) == 1})
+            self.send_response(200)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(
+                b"Callback received. Return to the WSL terminal for results."
+            )
+
+    with HTTPServer(("127.0.0.1", 0), Callback) as server:
+        redirect = f"http://127.0.0.1:{server.server_port}/auth/callback"
+        state, url, context = begin(host, old, redirect)
+        if on_url:
+            on_url(url)
+        else:
+            print(
+                "Continue with ChatGPT · 在本机浏览器打开以下完整链接，5 分钟内完成授权"
+            )
+            print(url, flush=True)
+        server.timeout = 1
+        deadline = time.monotonic() + 300
+        while not result and time.monotonic() < deadline:
+            server.handle_request()
+    if not result:
+        raise RuntimeError("未收到回调，请检查浏览器是否能连接 WSL 的 127.0.0.1 端口。")
+    return finish(context, result)

@@ -30,6 +30,10 @@ def run():
         description="ChatGPT-Plan-to-API · Call the Responses API with your ChatGPT plan"
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
+    proxy = sub.add_parser("proxy", help="Start a loopback Chat Completions adapter")
+    proxy.add_argument("--port", type=int, default=8767)
+    proxy.add_argument("--account")
+    proxy.add_argument("--workers", type=int, choices=range(1, 17), default=4)
     web = sub.add_parser("web", help="Start the local web console")
     web.add_argument(
         "--cockpit",
@@ -62,7 +66,11 @@ def run():
             p.add_argument("-i", "--image", action="append", default=[])
             p.add_argument("--detail", choices=["auto", "low", "high"], default="auto")
     a = parser.parse_args()
-    if a.cmd == "web":
+    if a.cmd == "proxy":
+        from .proxy import serve_proxy
+
+        serve_proxy(a.port, a.account, a.workers)
+    elif a.cmd == "web":
         from .web import serve
 
         serve(a.port, cockpit=a.cockpit)
@@ -123,10 +131,10 @@ def run():
                     a.json,
                 )
             else:
-                print("Account:", client.account, file=sys.stderr)
                 r = client.generate(
                     a.prompt, model=a.model, images=a.image, detail=a.detail
                 )
+                print("Account:", client.account, file=sys.stderr)
                 print(r.output_text)
                 if r.usage:
                     print(r.usage.model_dump_json(), file=sys.stderr)

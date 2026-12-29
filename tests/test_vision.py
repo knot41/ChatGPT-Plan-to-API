@@ -26,3 +26,16 @@ def test_action():
     client.generate.return_value.output_text = "turn sideways"
     with pytest.raises(ValueError):
         decide(client, "test", "go left", [b"data"], [])
+
+
+def test_lossless_opt_in():
+    import base64
+
+    Image = pytest.importorskip("PIL.Image")
+    image = Image.new("RGB", (320, 240), "blue")
+    buf = BytesIO()
+    image.save(buf, "PNG")
+    url = image_part(buf.getvalue(), lossless_webp=True)["image_url"]
+    payload = base64.b64decode(url.split(",")[1])
+    assert len(payload) <= len(buf.getvalue())
+    assert Image.open(BytesIO(payload)).convert("RGB").tobytes() == image.tobytes()

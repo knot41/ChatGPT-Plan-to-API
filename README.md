@@ -109,7 +109,7 @@ plan-api web
 
 ### 接口兼容性
 
-Python 客户端支持同步 Responses 调用、流式输出和部分非流式 Chat Completions 用法。可用工具和采样参数受[套餐授权接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。Web 控制台端口仅供管理页面使用，不能作为第三方软件的 API `base_url`。
+Python 客户端支持同步 Responses 调用、流式输出和部分非流式 Chat Completions 用法。可用工具和采样参数受[套餐授权接口限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。Web 控制台端口仅供管理页面使用。需要接入现有 OpenAI SDK 客户端时，可单独启动 [本地 Chat Completions 接口](docs/guide.md#本地-http-接口)。
 
 ### 用量统计
 
@@ -123,7 +123,7 @@ Windows 连接面板也可以单独管理 SSH 隧道。离开目标网络后，�
 
 ### 多账号管理
 
-客户端创建时绑定账号，默认账号的变化只影响新客户端。可以用 `OpenAI(account="main")` 显式指定账号。每个账号独立授权，额度不会合并。
+默认在创建客户端时绑定账号。可选的 Cockpit 自动切号会让未固定账号的客户端在请求前重新检查默认账号和额度。可以用 `OpenAI(account="main")` 显式指定账号。每个账号独立授权，额度不会合并。
 
 ### 本地数据与安全
 

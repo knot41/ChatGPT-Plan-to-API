@@ -21,7 +21,7 @@ def site(tmp_path, monkeypatch):
             )
         data["active"] = "A"
     with web.ThreadingHTTPServer(("127.0.0.1", 0), web.Handler) as server:
-        server.login = web.Login()
+        server.login = web.Login(server.server_port)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         url = f"http://127.0.0.1:{server.server_port}"
@@ -109,22 +109,38 @@ def test_multi(site, monkeypatch):
 
 
 def test_login(site, monkeypatch):
-    _, post = site
-    done = threading.Event()
+    from urllib.parse import parse_qs, urlsplit
 
-    def login(name, on_url):
-        on_url("https://auth.openai.com/example")
-        done.wait(5)
+    url, post = site
+    first = post("login", name="first").json()
+    second = post("login", name="second").json()
 
-    monkeypatch.setattr(accounts, "login", login)
-    job = post("login", name="new").json()
-    try:
-        assert post("login", name="second").status_code == 400
-        assert post("poll", **job).json()["state"] == "waiting"
-    finally:
-        done.set()
-    for _ in range(20):
-        if post("poll", **job).json()["state"] == "done":
-            return
-        time.sleep(0.01)
-    pytest.fail("login did not finish")
+    def params(job):
+        value = post("poll", **job).json()
+        assert value["state"] == "waiting"
+        return parse_qs(urlsplit(value["url"]).query)
+
+    stale = params(first)
+    valid = params(second)
+    assert stale["state"] != valid["state"]
+    replacement = post("login", name="first").json()
+    assert post("poll", **first).json()["state"] == "replaced"
+    assert post("cancel", **replacement).json()["state"] == "cancelled"
+
+    def callback(p):
+        return requests.get(
+            url + "/auth/callback",
+            params={"code": "test", "state": p["state"]},
+            timeout=3,
+        )
+
+    assert callback(stale).status_code == 410
+    assert valid["redirect_uri"] == [url + "/auth/callback"]
+    monkeypatch.setattr(
+        web.oauth,
+        "finish",
+        lambda *_: dict(email="demo@example.org", session={"access": "mock"}),
+    )
+    assert callback(valid).ok
+    assert callback(valid).status_code == 410
+    assert post("poll", **second).json()["state"] == "done"

@@ -6,7 +6,7 @@
 
 安装后在项目虚拟环境执行 `plan-api web`，浏览器打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)。可用 `plan-api web --port 8800` 换端口。按 Ctrl+C 停止服务。请在可信的个人电脑使用，不要转发端口或暴露给其他用户。页面校验请求来源，但没有独立登录密码，本机其他进程能访问服务。
 
-1. 在「账号管理」添加本地别名，点击「继续使用 ChatGPT」完成授权。若新窗口被拦截，使用弹窗中的授权链接。网页和 CLI 使用同一份账号和统计数据。
+1. 在「账号管理」添加本地别名，点击「继续使用 ChatGPT」完成授权。若新窗口被拦截，使用弹窗中的授权链接。不同别名可在多个浏览器窗口同时授权，同名重开会替换旧任务。关闭授权对话框会取消等待，链接最长有效 5 分钟。网页和 CLI 使用同一份账号和统计数据。
 2. 在「用量概览」筛选账号和时间段。统计每 30 秒刷新，明细支持 CSV 导出。全部时间视图下，趋势图只绘制最近 30 天。
 3. 「套餐剩余额度」默认显示手动记录。先在官方用量页核对账号，再填写剩余百分比，留空清除记录。也可通过[可选的 Cockpit Tools 组件](cockpit.md)按账号同步 Codex 快照。
 4. 「模型测试」可单独指定已登录账号，选择模型并依次添加最多 8 张图片（共 20 MB）。点击运行后使用该账号额度，返回文本、耗时和 Token 数。服务不保存提示词和图片到统计库。
@@ -25,7 +25,7 @@
 | 注销会话并保留注册映射 | `plan-api logout personal` |
 | 导出最近 30 天的用量汇总 | `plan-api usage -a lab --days 30 --json > usage.json` |
 
-每个账号使用独立别名。星号标记默认账号。`saved` 表示本地有凭据，`refresh on use` 表示下次使用前会刷新。列表不会联网检查撤销状态，可用 `plan-api models -a lab` 检查实际访问。切换只影响新建客户端，运行中的任务继续绑定原账号。每个用户应在自己的操作系统账户下授权，项目不提供额度池或自动切号。
+每个账号使用独立别名。星号标记默认账号。`saved` 表示本地有凭据，`refresh on use` 表示下次使用前会刷新。列表不会联网检查撤销状态，可用 `plan-api models -a lab` 检查实际访问。默认情况下，切换只影响新建客户端。开启[额度自动切号](cockpit.md)后，未固定账号的客户端会在每次请求前检查默认账号。账号和用量保持独立。
 
 ## OpenAI Python SDK 兼容范围
 
@@ -40,11 +40,17 @@ from plan_api import OpenAI, image_part
 model = os.environ["PLAN_MODEL"]
 with OpenAI() as client:
     events = client.responses.create(
-        model=model, stream=True,
-        input=[{"role": "user", "content": [
-            {"type": "input_text", "text": "Describe the layout of this page."},
-            image_part("screenshot.jpg"),
-        ]}],
+        model=model,
+        stream=True,
+        input=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "Describe the layout of this page."},
+                    image_part("screenshot.jpg"),
+                ],
+            }
+        ],
     )
     for event in events:
         if event.type == "response.output_text.delta":
@@ -58,7 +64,7 @@ with OpenAI() as client:
 ```
 
 - Responses 在网络上使用 `store=False` 和 `stream=True`，默认聚合到 response.completed。流式调用请遍历到结束。中断、失败或不完整响应会报错。历史上下文需要自行传入。
-- Chat Completions 仅适配同步、非流式文本和 image_url 消息。工具调用请用 Responses 接口。模型列表返回字典列表。没有 AsyncOpenAI、全套 SDK 端点或 HTTP 代理。
+- Chat Completions 仅适配同步、非流式文本和 image_url 消息。工具调用请用 Responses 接口。模型列表返回字典列表。包内没有 AsyncOpenAI。需要通过 HTTP 接入时见下文。
 - 预览接口限制部分采样参数和工具，例如 temperature、max_output_tokens。详见[官方限制](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)。遇到额度不足时停止运行，按官方提示等待恢复。
 
 ## 统计口径
@@ -73,3 +79,31 @@ with OpenAI() as client:
 - 使用 OAuth PKCE、state、nonce 和签名验证。过期前 90 秒按需刷新，通过文件锁和原子替换保存轮换后的令牌。HTTP 401 仅重试一次。刷新授权失效时执行 `plan-api login 原别名`。不会切换到付费 API Key。
 - 注销时先尝试撤销远端会话，失败也会清除本地凭据。若远端未确认，在 ChatGPT 设置里断开连接。保留的邮箱、身份标识和客户端 ID 用于再次登录。
 - 仅在可信的个人 Linux 环境使用。不要将用户配置目录提交到 GitHub，不要在多人共用的系统账号下保存个人令牌。
+
+
+## 本地 HTTP 接口
+
+仅在可信的单用户主机上运行。以下命令在当前终端生成临时本地密钥，后台服务和同一终端启动的客户端共享环境变量。不要将密钥提交到仓库。
+
+```bash
+export PLAN_PROXY_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+plan-api proxy --port 8767 --workers 4 &
+```
+
+```python
+import os
+from openai import OpenAI
+
+with OpenAI(
+    base_url="http://127.0.0.1:8767/v1",
+    api_key=os.environ["PLAN_PROXY_KEY"],
+    max_retries=0,
+) as client:
+    print(client.models.list())
+```
+
+仅支持 GET /v1/models 和非流式 POST /v1/chat/completions，可发送文本和图片。支持 reasoning_effort，未实现流式 Chat、工具调用或 HTTP Responses 接口。仅监听 IPv4 回环地址，拒绝带 Origin 的网页请求。默认同时处理 4 个请求，可选 1 至 16。并发槽用完时返回 503，套餐或速率限制返回 429。上游可用并发量取决于服务端。不会因限额错误自动重放请求。用 `--account lab` 固定账号。
+
+## 图片传输
+
+安装 vision 扩展后，调用 `client.generate(..., images=paths, lossless_webp=True)` 可尝试将小型 RGB 或 RGBA PNG 转为 WebP。只在解码后像素一致且文件变小时采用。默认保留原图。此选项只影响上传数据量，不保证节省 Token。
