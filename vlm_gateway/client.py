@@ -14,6 +14,29 @@ from openai.types.chat import ChatCompletion
 from . import accounts, usage
 
 
+def failure_kind(exc):
+    status = getattr(exc, "status_code", None) or getattr(
+        getattr(exc, "response", None), "status_code", None
+    )
+    code = getattr(exc, "code", None)
+    if isinstance(exc, RuntimeError):
+        code = str(exc).split(": ")[-1]
+    if code in ("subscription_sharing_usage_limit_exceeded", "usage_limit_reached"):
+        return "plan_limit"
+    if status == 401 or code == "subscription_sharing_invalid_user":
+        return "authentication"
+    if status == 403 or code in (
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_route_not_supported",
+        "chatpass_v2_scope_not_authorized",
+        "chatpass_v2_invalid_authorization_context",
+    ):
+        return "permission"
+    if status == 429:
+        return "rate_limit"
+    return "other"
+
+
 def _smaller_webp(data):
     from io import BytesIO
 
@@ -102,6 +125,8 @@ class Responses:
         start = time.monotonic()
         ok = False
         alias = self.client._request_account()
+        started = time.time()
+        outcome = None
         metering = None
         try:
 
@@ -144,7 +169,15 @@ class Responses:
                         return
                     yield event
             raise RuntimeError("Stream ended before response.completed")
+        except Exception as exc:
+            outcome = failure_kind(exc)
+            raise
         finally:
+            if ok or outcome in ("authentication", "plan_limit"):
+                try:
+                    accounts.record_outcome(alias, started, "ok" if ok else outcome)
+                except OSError:
+                    warnings.warn("Account status could not be saved.", RuntimeWarning)
             try:
                 usage.record(alias, model, start, ok, metering)
             except (sqlite3.Error, OSError):

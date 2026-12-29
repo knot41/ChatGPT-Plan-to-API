@@ -260,3 +260,105 @@ def test_cli(monkeypatch, capsys):
     cli.run()
     out = capsys.readouterr().out
     assert "renew" not in out and json.loads(out)[0]["active"] == "*"
+
+
+def test_terminal_stream_error_and_late_authorization(monkeypatch):
+    from vlm_gateway import cockpit
+
+    def handler(req):
+        return sse(
+            dict(
+                type="error",
+                sequence_number=1,
+                code="usage_limit_reached",
+                message="limit",
+                param=None,
+            )
+        )
+
+    monkeypatch.setattr(
+        httpx.Client, "_transport_for_url", lambda *_: httpx.MockTransport(handler)
+    )
+    started = time.time()
+    with (
+        OpenAI(account="first") as client,
+        pytest.raises(RuntimeError, match="usage_limit_reached"),
+    ):
+        client.responses.create(model="example", input="hi")
+    with a.registry() as d:
+        assert a.health(d["accounts"]["first"]) == "limit"
+        assert cockpit.evaluate(d, "first")["state"] == "empty"
+        a.register(d, "first", dict(session={"access": "new"}, email="new@example.org"))
+    a.record_outcome("first", started, "authentication")
+    with a.registry() as d:
+        assert a.health(d["accounts"]["first"]) == "saved"
+
+
+def test_generic_rate_limit_does_not_block(monkeypatch):
+    import openai
+
+    def handler(req):
+        return httpx.Response(
+            429, json={"error": {"message": "busy", "code": "rate_limit_exceeded"}}
+        )
+
+    monkeypatch.setattr(
+        httpx.Client, "_transport_for_url", lambda *_: httpx.MockTransport(handler)
+    )
+    with OpenAI() as client, pytest.raises(openai.RateLimitError):
+        client.responses.create(model="example", input="hi")
+    with a.registry() as d:
+        assert a.health(d["accounts"]["first"]) == "saved"
+
+
+def test_switch_tracking_and_guard():
+    from vlm_gateway import cockpit
+
+    now = time.time()
+    a.switch("other")
+    a.record_outcome("first", now, "plan_limit")
+    with a.registry() as d:
+        assert d["last_change"]["kind"] == "manual"
+        assert d["active"] == "other"
+        d["sync_settings"] = {"auto_switch": True}
+        d["cockpit"] = {
+            k: dict(
+                email="mock@example.org",
+                sample=dict(at=now - 1, short=dict(value=90), week=dict(value=50)),
+            )
+            for k in d["accounts"]
+        }
+        assert cockpit.auto_switch_status(d)["best_candidate"] is None
+        sample = d["cockpit"]["first"]["sample"]
+        sample["at"] = now + 1
+        assert cockpit.evaluate(d, "first", now + 60)["state"] == "empty"
+        assert cockpit.evaluate(d, "first", now + 301)["state"] == "ready"
+        d["cockpit"]["other"]["sample"]["short"]["value"] = 0
+    assert cockpit.auto_switch_if_needed(now + 301)["account"] == "first"
+    with a.registry() as d:
+        assert d["last_change"]["kind"] == "auto"
+    a.record_outcome("first", now + 302, "authentication")
+    with pytest.raises(RuntimeError, match="Reauthorize"):
+        cockpit.auto_switch_if_needed(now + 303)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_recheck_respects_sync_preference(enabled):
+    from vlm_gateway import cockpit
+
+    now = time.time()
+    with a.registry() as d:
+        d["sync_settings"] = {"auto": enabled, "auto_switch": True}
+        d["cockpit"] = {
+            k: dict(
+                email="mock@example.org",
+                sample=dict(at=now - 5, short=dict(value=0), week=dict(value=80)),
+                next=now + 120,
+            )
+            for k in d["accounts"]
+        }
+        d["cockpit"]["other"]["sample"]["at"] = now - 1000
+    assert cockpit.auto_switch_if_needed(now)["status"] == "waiting_recovery"
+    with a.registry() as d:
+        assert (d["cockpit"]["other"]["next"] == 0) is enabled
+        assert d["cockpit"]["first"]["next"] == now + 120

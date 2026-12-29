@@ -22,7 +22,20 @@ def evaluate(data, alias, now=None):
     entry = data.get("cockpit", {}).get(alias, {})
     user = data.get("accounts", {}).get(alias, {})
     sample = entry.get("sample", {})
+    if user.get("session") and user.get("oauth_invalid"):
+        return dict(state="unknown", reason="authentication")
     ttl = max(180, prefs["minutes"] * 120)
+    if (
+        user.get("session")
+        and user.get("api_limit_at")
+        and (
+            accounts.limited(user, sample, now)
+            or entry.get("error")
+            or entry.get("email") != user.get("email")
+            or not -120 <= now - sample.get("at", 0) <= ttl
+        )
+    ):
+        return dict(state="empty", reason="plan_limit")
     if (
         prefs["source"] != "cockpit"
         or entry.get("error")
@@ -46,6 +59,8 @@ def evaluate(data, alias, now=None):
             and (not reset or reset > now)
         ):
             values[window] = value
+    if user.get("api_limit_at") and len(values) < 2:
+        return dict(state="empty", reason="plan_limit")
     exhausted = [k for k, v in values.items() if v == 0]
     state = "empty" if exhausted else ("ready" if "short" in values else "unknown")
     return dict(
@@ -101,19 +116,39 @@ def auto_switch_if_needed(now=None, force=False, recovering=False):
             return dict(status="disabled", account=data.get("active"))
         current = accounts.selected(data)
         info = evaluate(data, current, now)
+        if info.get("reason") == "authentication":
+            raise RuntimeError("Reauthorize the selected account with plan-api login.")
         if info["state"] != "empty" and (
             not recovering or (info.get("week", 0) > 0 and info.get("short", 0) > 0)
         ):
             return dict(status="ok", account=current, snapshot=info)
         best, best_info = select_best_account(data, now=now)
         if best is not None:
-            data["active"] = best
+            accounts.activate(data, best, "auto")
             return dict(
                 status="switched",
                 from_account=current,
                 account=best,
                 snapshot=best_info,
             )
+        if prefs["auto"]:
+            # Refresh stale data early, without overriding paused sync or in-flight jobs.
+            for alias, entry in data.get("cockpit", {}).items():
+                user = data["accounts"].get(alias, {})
+                if (
+                    not valid(user, entry)
+                    or user.get("oauth_invalid")
+                    or entry.get("started")
+                    or entry.get("error")
+                    or not entry.get("next")
+                    or now - entry.get("recheck_at", 0) < 60
+                ):
+                    continue
+                sample = entry.get("sample", {})
+                if evaluate(data, alias, now)["state"] == "unknown" or sample.get(
+                    "at", 0
+                ) <= user.get("api_limit_at", -1):
+                    entry.update(next=0, recheck_at=now)
         return dict(
             status="waiting_recovery",
             account=current,
@@ -129,10 +164,12 @@ def auto_switch_status(data=None):
     prefs = _prefs(data)
     enabled = prefs["source"] == "cockpit" and bool(prefs.get("auto_switch", False))
     active = data.get("active")
-    best, best_info = select_best_account(data, now=now)
+    best, best_info = select_best_account(data, now=now, exclude=active)
     active_info = evaluate(data, active, now) if active else {"state": "unknown"}
     if not enabled:
         state = "disabled"
+    elif active_info.get("reason") == "authentication":
+        state = "reauthorize"
     elif active_info["state"] == "empty" and best is None:
         state = "waiting_recovery"
     else:
@@ -164,6 +201,9 @@ def decorate(users):
         prefs = _prefs(data)
         for user in users:
             entry = data.get("cockpit", {}).get(user["name"])
+            info = evaluate(data, user["name"])
+            if user["health"] == "limit" and info["state"] == "ready":
+                user["health"] = "ready"
             if prefs["source"] == "manual":
                 user["manualOnly"] = True
             elif (
@@ -171,6 +211,13 @@ def decorate(users):
                 and valid(data["accounts"].get(user["name"], {}), entry)
                 and user["email"] == entry["email"]
             ):
+                if user["health"] == "saved":
+                    if entry.get("error"):
+                        user["health"] = "sync_error"
+                    elif info["state"] == "unknown" or time.time() - last_seen > 100:
+                        user["health"] = "stale"
+                    elif info["state"] == "empty":
+                        user["health"] = "empty"
                 user["cockpit"] = {
                     k: entry[k]
                     for k in ("sample", "next", "error", "started")

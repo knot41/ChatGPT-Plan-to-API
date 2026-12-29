@@ -160,8 +160,33 @@ const official =
   '<a href="https://chatgpt.com/codex/settings/usage" target="_blank" rel="noopener noreferrer">官方用量 ↗</a>';
 function render() {
   const alias = $("scope").value;
-  const filter = (r) => !alias || alias === r.account;
+  const scoped = state.rows.filter((r) => !alias || alias === r.account);
+  const models = [...new Set(scoped.map((r) => r.model))].sort();
+  options("modelFilter", [["", "全部模型"], ...models.map((m) => [m, m])], $("modelFilter").value);
+  const model = $("modelFilter").value;
+  const filter = (r) => (!alias || alias === r.account) && (!model || model === r.model);
   rows = state.rows.filter(filter);
+  const stamp = (t) => new Date(t * 1000).toLocaleString();
+  const notes = [state.backup ? "今日账本已备份" : "账本备份失败，请检查磁盘与权限"];
+  if (state.pricing === "invalid") notes.push("费率配置无效，请检查 prices.json");
+  if (state.pricing === "on") {
+    const priced = rows.filter((r) => r.estimated_usd != null);
+    notes.push("按本地费率估算 " + (priced.length ? "$" + sum(priced, "estimated_usd").toFixed(6) : "—")
+      + "（覆盖 " + fmt(sum(priced, "calls")) + " 次调用，仅供参考）");
+  }
+  $("ledgerInfo").textContent = notes.join(" · ");
+  const { recent, change, autoSwitch } = state;
+  const activity = [];
+  if (recent) activity.push(`最近调用 · ${recent.account} / ${recent.model} · ${recent.ok ? "成功" : "失败"} · ${stamp(recent.at)}`);
+  if (change) {
+    const kind = { login: "授权", manual: "手动", auto: "自动" }[change.kind];
+    activity.push(`最近切换 · ${change.previous} → ${change.current}（${kind}）· ${stamp(change.at)}`);
+  }
+  if (autoSwitch?.enabled) activity.push("备用账号 · " + (autoSwitch.best_candidate?.name || "暂无可用候选"));
+  $("activity").textContent = activity.join("　｜　");
+  const health = { saved: "凭据已保存", signed_out: "已注销", oauth: "授权异常，请重新授权",
+    limit: "上次请求遇到套餐限额", ready: "额度快照已恢复", renew: "下次请求时刷新凭据",
+    stale: "额度快照待更新", sync_error: "额度同步失败", empty: "快照显示额度已用尽" };
   const calls = sum(rows, "calls"),
     missing = sum(rows, "unmetered");
   const val = (k) =>
@@ -203,7 +228,7 @@ function render() {
           '<article><div class="bar"><h3>' +
           esc(v.name) +
           '</h3><span class="badge">' +
-          (active ? "当前默认" : v.signed ? "已保存" : "已注销") +
+          (active ? "当前默认 · " : "") + health[v.health] +
           "</span></div><p>" +
           esc(v.email) +
           '</p><div class="bar">' +
@@ -239,6 +264,7 @@ function render() {
     "总计",
     "平均 ms",
   ];
+  if (state.pricing === "on") headers.push("估算 USD");
   $("table").innerHTML = rows.length
     ? "<table><thead><tr>" +
       headers.map((h) => "<th>" + h + "</th>").join("") +
@@ -247,40 +273,44 @@ function render() {
         .map(
           (r) =>
             "<tr>" +
-            Object.values(r)
-              .map((v) => "<td>" + esc(fmt(v)) + "</td>")
+            Object.entries(r)
+              .map(([key, v]) => "<td>" + esc(key === "estimated_usd" && v != null ? v.toFixed(6) : fmt(v)) + "</td>")
               .join("") +
             "</tr>",
         )
         .join("") +
       "</tbody></table>"
     : '<div class="blank">所选时段内暂无模型调用</div>';
-  const hourly = $("period").value === "1",
-    n = hourly ? 24 : Number($("period").value) || 30;
+  const { count: n, end, step, start } = state.window;
+  const hourly = step === 3600;
   const points = state.points.filter(filter);
   const data = Array.from({ length: n }, (_, j) => {
     const k = n - j - 1,
       rs = points.filter((p) => p.bucket === k),
-      d = new Date(Date.now() - k * (hourly ? 36e5 : 864e5));
+      d = new Date((end - k * step) * 1000);
     return [
       hourly ? d.getHours() + ":00" : d.getMonth() + 1 + "/" + d.getDate(),
       sum(rs, "i"),
       sum(rs, "o"),
+      stamp(Math.max(start, end - (k + 1) * step)) + " – " + stamp(end - k * step),
+      rs,
     ];
   });
   const max = Math.max(1, ...data.map(([, i, o]) => i + o));
   $("chart").previousElementSibling.querySelector("h3").textContent =
-    "Token 趋势" + ($("period").value ? "" : " · 近 30 天");
+    "Token 趋势" + (step > 86400 ? " · 每 " + step / 86400 + " 天" : "");
   $("chart").innerHTML =
     data
       .map(
-        ([d, i, o], j) =>
+        ([d, i, o, interval, rs], j) =>
           '<div class="col" title="' +
-          d +
+          esc(interval) +
           " · 输入 " +
           fmt(i) +
           " / 输出 " +
           fmt(o) +
+          " · " + fmt(sum(rs, "n")) + " 次" +
+          esc(rs.map((r) => "\n" + r.account + " / " + r.model + " · 输入 " + fmt(r.i) + " / 输出 " + fmt(r.o)).join("")) +
           '"><div class="out" style="height:' +
           (100 * o) / max +
           '%"></div><div class="in" style="height:' +
@@ -563,7 +593,7 @@ $("download").onclick = () => {
 };
 $("who").onchange = $("reload").onclick = loadModels;
 $("refresh").onclick = $("period").onchange = refresh;
-$("scope").onchange = render;
+$("scope").onchange = $("modelFilter").onchange = render;
 $("first").onclick = () => (state.accounts.length ? tab("users") : login());
 $("add").onclick = () => login();
 $("close").onclick = () => $("modal").close();

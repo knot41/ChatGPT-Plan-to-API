@@ -4,15 +4,14 @@ import base64
 import json
 import re
 import secrets
-import sqlite3
 import threading
 import time
-from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import OpenAI, accounts, oauth, usage
+from .client import failure_kind
 
 STATIC = Path(__file__).with_name("static")
 FILES = {
@@ -25,50 +24,32 @@ MAX = 28 * 1024 * 1024
 
 
 def snapshot(days):
-    if days not in (1, 7, 30, None):
-        raise ValueError
     with accounts.registry() as data:
         users = [
             dict(
                 name=k,
                 email=v["email"],
                 signed=bool(v.get("session")),
+                health=accounts.health(v),
                 quota=data.get("quotas", {}).get(k),
             )
             for k, v in data["accounts"].items()
         ]
         active = data["active"]
-    with closing(usage.connect()) as db:
-        db.row_factory = sqlite3.Row
-        points = [
-            dict(row)
-            for row in db.execute(
-                """SELECT account,cast((?-ts)/? as integer) bucket,
-          sum(input) i,sum(output) o,sum(total) t,count(*) n FROM calls
-          WHERE ts>=? GROUP BY account,bucket""",
-                (
-                    time.time(),
-                    3600 if days == 1 else 86400,
-                    time.time() - (days or 30) * 86400,
-                ),
-            )
-        ]
-    return dict(
-        active=active, accounts=users, rows=usage.report(days=days), points=points
-    )
+        change = data.get("last_change")
+    return dict(active=active, accounts=users, change=change, **usage.overview(days))
 
 
 def message(exc):
     code = getattr(exc, "status_code", None) or getattr(
         getattr(exc, "response", None), "status_code", None
     )
-    if "subscription_sharing_usage" in str(exc) or "subscription_sharing_usage" in str(
-        getattr(exc, "code", "")
-    ):
+    kind = failure_kind(exc)
+    if kind == "plan_limit":
         return "套餐用量受限或暂不可用，请在 ChatGPT 检查额度和授权。"
     if code == 429:
         return "请求受限，请稍后重试并检查套餐额度。"
-    if code in (401, 403) or "OAuth HTTP" in str(exc):
+    if kind in ("authentication", "permission") or "OAuth HTTP" in str(exc):
         return "授权失效或访问受限，请重新授权并确认模型权限。"
     if code == 400:
         return "请求未被接受，请检查模型是否支持图片及输入格式。"
@@ -162,10 +143,11 @@ class Login:
                     return False
                 with accounts.registry() as d:
                     name = item["name"]
-                    if d["accounts"].get(name, {}) != item["context"][0]:
+                    if accounts.registration_changed(
+                        d["accounts"].get(name, {}), item["context"][0]
+                    ):
                         raise RuntimeError("Registration changed")
-                    d["accounts"][name] = result
-                    d["active"] = name
+                    accounts.register(d, name, result)
                 self.end(key, "done")
         except Exception:  # noqa: BLE001 - never expose OAuth details to the browser
             with self.lock:

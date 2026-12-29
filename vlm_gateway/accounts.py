@@ -105,15 +105,73 @@ def login(alias, *, on_url=None):
         host = data["host"]
     account = authorize(host, old, on_url=on_url)
     with registry() as data:
-        if data["accounts"].get(alias, {}) != old:
+        if registration_changed(data["accounts"].get(alias, {}), old):
             raise RuntimeError("Account changed during sign-in. Retry.")
-        data["accounts"][alias] = account
-        data["active"] = alias
+        register(data, alias, account)
+
+
+def activate(data, alias, kind):
+    previous = data.get("active")
+    if previous and previous != alias:
+        data["last_change"] = dict(
+            previous=previous, current=alias, kind=kind, at=time.time()
+        )
+    data["active"] = alias
+
+
+def registration_changed(current, old):
+    # Usage metadata can change while a browser login is pending.
+    return any(
+        current.get(k) != old.get(k)
+        for k in ("session", "sub", "email", "client_id", "authorized_at")
+    )
+
+
+def register(data, alias, account):
+    data["accounts"][alias] = dict(account, authorized_at=time.time())
+    activate(data, alias, "login")
+
+
+def limited(user, sample, now):
+    at = user.get("api_limit_at")
+    return bool(at and (now < at + 300 or sample.get("at", 0) <= at))
+
+
+def health(user):
+    if not user.get("session"):
+        return "signed_out"
+    if user.get("oauth_invalid"):
+        return "oauth"
+    if user.get("api_limit_at"):
+        return "limit"
+    if user["session"].get("expires", float("inf")) <= time.time() + 90:
+        return "renew"
+    return "saved"
+
+
+def record_outcome(alias, started, outcome):
+    """Ignore late results from older calls or a previous authorization."""
+    with registry() as data:
+        user = data["accounts"].get(alias)
+        if (
+            not user
+            or not user.get("session")
+            or started < max(user.get("authorized_at", 0), user.get("outcome_at", 0))
+        ):
+            return
+        user["outcome_at"] = started
+        if outcome == "authentication":
+            user["oauth_invalid"] = True
+        elif outcome == "plan_limit":
+            user["api_limit_at"] = time.time()
+        elif outcome == "ok":
+            user.pop("oauth_invalid", None)
+            user.pop("api_limit_at", None)
 
 
 def switch(alias):
     with registry() as data:
-        data["active"] = selected(data, alias)
+        activate(data, selected(data, alias), "manual")
 
 
 def access(alias, rejected=None):

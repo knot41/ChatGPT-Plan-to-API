@@ -30,6 +30,8 @@ python -m pip install --upgrade https://github.com/knot41/ChatGPT-Plan-to-API/re
 
 需要修改代码、运行示例或使用 Windows 辅助程序时，解压完整源码 ZIP。进入含 `pyproject.toml` 的目录，在已激活的虚拟环境中执行 `python -m pip install -e .` 即可以源码方式安装。使用 Cockpit Tools 同步额度时，请一并更新源码中的 [Windows 同步端](docs/cockpit.md)。
 
+> 下文描述当前分支。v0.3.0 发布后新增的账号健康提示、模型筛选、完整历史趋势、账本备份和本地费率估算需从当前分支安装。在仓库根目录执行 `python -m pip install -e .`。已发布版本的说明见 [v0.3.0 使用指南](https://github.com/knot41/ChatGPT-Plan-to-API/blob/v0.3.0/docs/guide.md)。
+
 ## 快速开始
 
 以下命令在已激活的虚拟环境中执行。也可以直接启动 [Web 控制台](#web-控制台)完成授权和模型测试。
@@ -111,9 +113,9 @@ plan-api web
 
 | 页面 | 用途 |
 | --- | --- |
-| 账号管理 | 添加、切换或注销账号，查看各自的授权状态 |
+| 账号管理 | 添加、切换或注销账号，查看授权与同步状态、最近一次调用和默认账号切换记录 |
 | 模型测试 | 选择账号和模型，发送文本或多张图片，查看回复、耗时和 Token 数 |
-| 用量概览 | 按账号、模型和时间查看用量，导出 CSV，记录套餐剩余百分比 |
+| 用量概览 | 按账号、模型和时段筛选趋势及明细，导出 CSV，可选按本地费率估算费用 |
 | 系统设置（`--cockpit`） | 配置额度同步间隔和自动切号 |
 
 ## 接口与使用限制

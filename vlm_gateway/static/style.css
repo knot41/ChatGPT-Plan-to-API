@@ -246,7 +246,7 @@ b.num {
   position: relative;
   height: 198px;
   display: flex;
-  gap: 2%;
+  gap: 0;
   align-items: end;
   padding: 0 5px;
   margin: 20px 0 26px;
@@ -527,3 +527,10 @@ dialog .primary {
     gap: 5px;
   }
 }
+
+.filters { flex-wrap: wrap; }
+#modelFilter { max-width: min(210px, 45vw); }
+#activity { line-height: 1.8; overflow-wrap: anywhere; }
+#ledgerInfo { display: block; margin-top: 8px; }
+#chart .col { min-width: 0; }
+#chart .col span { font-size: clamp(9px, 1vw, 11px); }

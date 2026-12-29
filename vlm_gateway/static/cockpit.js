@@ -71,7 +71,7 @@ async function loadPrefs(reset=false) {
     $("enrolled").textContent = s.count+" 个账号"+(s.errors ? " · "+s.errors+" 个异常" : "");
     if ($("autoSwitchState") && s.auto_switch) {
       const st = s.auto_switch;
-      $("autoSwitchState").textContent = !st.enabled ? "已关闭" : st.state === "waiting_recovery" ? "暂无可用候选" : "已开启";
+      $("autoSwitchState").textContent = !st.enabled ? "已关闭" : st.state === "reauthorize" ? "需重新授权" : st.state === "waiting_recovery" ? "暂无可用候选" : "已开启";
       $("bestCandidate").textContent = st.best_candidate
         ? `${st.best_candidate.name}（周 ${st.best_candidate.week}% / 5h ${st.best_candidate.short}%）`
         : "暂无可用账号";

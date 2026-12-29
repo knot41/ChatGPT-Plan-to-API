@@ -7,18 +7,19 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import OpenAI
+from .client import failure_kind
 from .web import MAX
 
 
 def failure(exc):
     status = getattr(exc, "status_code", None)
-    code = getattr(exc, "code", None)
-    if isinstance(exc, RuntimeError):
-        code = str(exc).split(": ")[-1]
-    if code == "subscription_sharing_usage_limit_exceeded" or status == 429:
+    kind = failure_kind(exc)
+    if kind in ("plan_limit", "rate_limit"):
         return 429, "quota_or_rate_limit"
-    if status in (401, 403):
-        return status, "upstream_authorization"
+    if str(exc).startswith("Reauthorize the selected account"):
+        return 401, "upstream_authorization"
+    if kind in ("authentication", "permission"):
+        return (401 if kind == "authentication" else 403), "upstream_authorization"
     if (
         isinstance(exc, TimeoutError)
         or status == 503

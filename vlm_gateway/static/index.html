@@ -57,14 +57,17 @@
           <h2>用量概览</h2>
           <div class="row filters">
             <select id="scope" aria-label="统计账号"></select
+            ><select id="modelFilter" aria-label="统计模型"></select
             ><select id="period" aria-label="时间范围">
               <option value="1">近 24 小时</option>
               <option value="7" selected>近 7 天</option>
               <option value="30">近 30 天</option>
+              <option value="90">近 90 天</option>
               <option value="">全部时间</option></select
             ><button id="refresh" title="刷新" aria-label="刷新">↻</button>
           </div>
         </div>
+        <small id="ledgerInfo"></small>
         <div id="metrics"></div>
         <div class="grid">
           <article>
@@ -100,6 +103,7 @@
           <button id="add" class="primary">＋ 添加账号</button>
         </div>
         <p>切换会改变默认账号。开启自动切号的客户端在下次请求时跟随默认账号，固定账号的客户端保持原绑定。</p>
+        <p id="activity"></p>
         <div id="cards"></div>
         <article>
           <h3>如何查看剩余额度？</h3>
