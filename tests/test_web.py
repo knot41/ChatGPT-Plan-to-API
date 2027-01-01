@@ -144,3 +144,31 @@ def test_login(site, monkeypatch):
     assert callback(valid).ok
     assert callback(valid).status_code == 410
     assert post("poll", **second).json()["state"] == "done"
+
+
+def test_card_order_is_shared_and_does_not_switch_accounts(site):
+    _, post = site
+    initial = post("status").json()
+    assert initial["cardOrder"] == {"version": 0, "names": []}
+    saved = post("card-order", version=0, names=["B", "A"]).json()
+    assert saved == {"version": 1, "names": ["B", "A"]}
+    assert post("card-order", version=0, names=[]).json() == dict(saved, conflict=True)
+    with accounts.registry() as data:
+        assert data["active"] == "A"
+        assert list(data["accounts"]) == ["A", "B"]
+        data["accounts"]["C"] = dict(email="c@example.org")
+    assert post("status").json()["cardOrder"] == saved
+    assert post("card-order", version=1, names=["A", "B"]).status_code == 400
+    assert post("card-order", version=1, names=[]).json() == {"version": 2, "names": []}
+
+
+def test_card_order_validation(site):
+    _, post = site
+    for names in (None, "AB", ["A"], ["A", "A"], ["A", "unknown"], ["A", {}]):
+        assert post("card-order", version=0, names=names).status_code == 400
+    assert post("card-order", version=False, names=[]).status_code == 400
+    assert (
+        post("card-order", origin="http://example.org", version=0, names=[]).status_code
+        == 403
+    )
+    assert post("status").json()["cardOrder"]["version"] == 0

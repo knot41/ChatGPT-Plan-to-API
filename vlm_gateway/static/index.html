@@ -6,6 +6,7 @@
     <title>ChatGPT-Plan-to-API · 本地控制台</title>
     <link rel="stylesheet" href="/style.css" />
     <!--sync-js-->
+    <script defer src="/card-order.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -100,10 +101,12 @@
       <section id="users" hidden>
         <div class="bar">
           <h1>账号管理</h1>
+          <button id="resetOrder" hidden>恢复可用优先</button>
           <button id="add" class="primary">＋ 添加账号</button>
         </div>
         <p>切换会改变默认账号。开启自动切号的客户端在下次请求时跟随默认账号，固定账号的客户端保持原绑定。</p>
         <p id="activity"></p>
+        <p id="orderHint" hidden>拖动卡片左上角的手柄，或选中手柄后用方向键移动。排序仅影响显示，不改变调用账号。</p>
         <div id="cards"></div>
         <article>
           <h3>如何查看剩余额度？</h3>

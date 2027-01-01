@@ -17,10 +17,37 @@ STATIC = Path(__file__).with_name("static")
 FILES = {
     "/": ("index.html", "text/html"),
     "/cockpit.js": ("cockpit.js", "text/javascript"),
+    "/card-order.js": ("card-order.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }
 MAX = 28 * 1024 * 1024
+
+
+def card_order(data):
+    pref = data.get("card_order", {})
+    return dict(
+        version=pref.get("version", 0),
+        names=[name for name in pref.get("names", []) if name in data["accounts"]],
+    )
+
+
+def save_card_order(payload):
+    version, names = payload.get("version"), payload.get("names")
+    if type(version) is not int or version < 0 or not isinstance(names, list):
+        raise ValueError
+    with accounts.registry() as data:
+        current = card_order(data)
+        if version != current["version"]:
+            return dict(current, conflict=True)
+        if names and (
+            len(names) != len(data["accounts"])
+            or not all(isinstance(n, str) for n in names)
+            or set(names) != set(data["accounts"])
+        ):
+            raise ValueError
+        data["card_order"] = dict(version=version + 1, names=names)
+        return card_order(data)
 
 
 def snapshot(days):
@@ -37,7 +64,14 @@ def snapshot(days):
         ]
         active = data["active"]
         change = data.get("last_change")
-    return dict(active=active, accounts=users, change=change, **usage.overview(days))
+        order = card_order(data)
+    return dict(
+        active=active,
+        accounts=users,
+        change=change,
+        cardOrder=order,
+        **usage.overview(days),
+    )
 
 
 def message(exc):
@@ -162,6 +196,8 @@ def dispatch(login, path, p):
 
         if path.startswith("/api/cockpit-"):
             return cockpit.cockpit(path.removeprefix("/api/cockpit-"), p)
+    if path == "/api/card-order":
+        return save_card_order(p)
     if path == "/api/status":
         result = snapshot(p.get("days", 7))
         if getattr(login, "cockpit", False):

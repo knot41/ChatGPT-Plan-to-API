@@ -80,13 +80,15 @@ function options(id, items, value) {
   $(id).replaceChildren(...items.map(([v, label]) => new Option(label, v)));
   if (items.some(([v]) => v === value)) $(id).value = value;
 }
+const cardOrder = setupCardOrder();
 async function refresh() {
+  if (cardOrder.busy()) return;
   const seq = ++latest;
   try {
     const data = await api("status", {
       days: Number($("period").value) || null,
     });
-    if (seq !== latest) return;
+    if (seq !== latest || cardOrder.busy()) return;
     state = data;
     $("online").className = "status";
     $("online").textContent = "本地服务在线";
@@ -219,13 +221,15 @@ function render() {
       official +
       "</div>"
     : '<div class="blank">选择账号后可记录套餐剩余额度。</div>' + official;
-  $("cards").innerHTML =
-    state.accounts
+  cardOrder.paint(state.accounts, state.cardOrder, (users) =>
+    users
       .map((v) => {
         const active = v.name === state.active;
         const stats = state.rows.filter((r) => r.account === v.name);
         return (
-          '<article><div class="bar"><h3>' +
+          '<article data-account="' + esc(v.name) + '"><div class="bar"><h3>' +
+          (state.accounts.length > 1 ? '<button type="button" class="grip" title="拖动排序或用方向键移动" aria-label="调整 ' +
+            esc(v.name) + ' 的显示顺序" aria-describedby="orderHint">⠿</button>' : "") +
           esc(v.name) +
           '</h3><span class="badge">' +
           (active ? "当前默认 · " : "") + health[v.health] +
@@ -251,7 +255,7 @@ function render() {
         );
       })
       .join("") ||
-    '<article class="blank">还没有授权记录。点击「添加账号」开始。</article>';
+    '<article class="blank">还没有授权记录。点击「添加账号」开始。</article>');
   const headers = [
     "账号",
     "模型",

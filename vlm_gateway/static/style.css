@@ -534,3 +534,23 @@ dialog .primary {
 #ledgerInfo { display: block; margin-top: 8px; }
 #chart .col { min-width: 0; }
 #chart .col span { font-size: clamp(9px, 1vw, 11px); }
+
+#resetOrder { margin-left: auto; font-size: 13px; }
+#orderHint { font-size: 13px; color: var(--muted); }
+#cards h3 { display: flex; align-items: center; min-width: 0; }
+#cards .grip {
+  min-width: 36px; padding: 4px; margin: 0 5px 0 -10px;
+  background: transparent; border: 0; color: #53756e; font-size: 22px;
+  cursor: grab; touch-action: none;
+}
+#cards .grip:hover, #cards .grip:focus-visible { background: #def5eb; color: var(--green); }
+#cards .moving { outline: 2px dashed var(--green); background: #effaf5; }
+#cards .moving > * { opacity: .45; }
+.order-preview {
+  pointer-events: none; position: fixed; z-index: 100; max-width: 75vw;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--green); color: white; border-radius: 10px; padding: 10px 16px;
+  box-shadow: 0 6px 18px #123b3033;
+}
+body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
+#users > .bar { flex-wrap: wrap; }
