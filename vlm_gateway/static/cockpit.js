@@ -1,4 +1,5 @@
 const probeLabels = {
+  pending:"等待执行", interrupted:"已中断", expired:"已过期", authorization:"授权已变化", cancelled:"已取消", other:"未完成", rejected:"需重新授权", refresh_400:"等待复查",
   running: "验证中", ok: "调用成功", plan_limit: "已达套餐限额", temporary: "暂时无法验证",
   rate_limit: "请求受限", permission: "无模型权限", authentication: "需重新授权",
   skip: "当前无需验证或尚在冷却", superseded: "账号状态已变化，结果已忽略", busy: "已有验证在进行"
@@ -14,6 +15,11 @@ function syncButtons(u) {
 
 async function syncAction(type, name) {
   try {
+    if (type === "cockpit-session") {
+      const r = await api(type, {name});
+      notice(r.status === "ok" ? "授权有效" : probeLabels[r.status] || "检查结束");
+      return refresh();
+    }
     if (type === "cockpit-probe") {
       if (!confirm("将使用备用账号 " + name + " 发送一次真实模型请求，消耗该账号的套餐额度。继续吗？")) return;
       notice("正在验证 " + name);
@@ -51,7 +57,7 @@ function syncQuota(u) {
       '%"></div></div>' + (w?.reset && !expired ? '<small>重置于 ' + date(w.reset) + '</small>' : '') + '</div>';
   }).join("");
   const f = u.forecast, p = u.probe;
-  const sources = {week:"每周窗口", week_sample:"周额度采样", sample:"额度采样", cockpit:"同步端",
+  const sources = {api:"接口提示", first:"首次成功调用",week:"每周窗口", week_sample:"周额度采样", sample:"额度采样", cockpit:"同步端",
     verified:"上次验证", limit:"上次触限", switch:"切换时间", recheck:"延迟复查"};
   const forecast = f ? "<small>" + (f.source === "recheck" ? "预计复查" : "预计重置") +
     " · " + date(f.at) + "（" + sources[f.source] + "）" + (f.at <= now ? " · 已到期，待确认" : "") + "</small>" : "";
@@ -77,6 +83,9 @@ let prefsReady = false, edited = false, prefSeq = 0;
 const prefDate = t => t ? new Date(t * 1000).toLocaleString() : "—";
 function controls() {
   const manual = $("source").value === "manual";
+  $("windowProbe").disabled = manual || !$("autoProbe").checked;
+  $("earlyReset").disabled = manual || !$("autoSwitch").checked;
+  $("oauthMinutes").disabled = !$("oauthWatch").checked;
   $("auto").disabled = manual;
   $("autoProbe").disabled = $("probeModel").disabled = manual;
   if ($("autoSwitch")) $("autoSwitch").disabled = manual;
@@ -108,6 +117,10 @@ async function loadPrefs(reset=false) {
       $("source").value = s.prefs.source;
       $("auto").checked = s.prefs.auto;
       if ($("autoSwitch")) $("autoSwitch").checked = !!s.prefs.auto_switch;
+      $("earlyReset").checked = s.prefs.early_reset;
+      $("oauthWatch").checked = s.prefs.oauth_watch;
+      $("oauthMinutes").value = s.prefs.oauth_minutes;
+      $("windowProbe").checked = s.prefs.window_probe;
       $("autoProbe").checked = s.prefs.auto_probe;
       $("probeModel").value = s.prefs.probe_model;
       $("minutes").value = s.prefs.minutes;
@@ -129,7 +142,7 @@ $("reloadPrefs").onclick = () => { $("saveNote").textContent = ""; loadPrefs(tru
 $("savePrefs").onclick = async () => {
   const model = $("probeModel").value.trim();
   if ($("autoProbe").checked && !model) return notice("请先填写验证模型标识");
-  const p = {auto_probe:$("autoProbe").checked, probe_model:model, source:$("source").value, auto:$("auto").checked, auto_switch:$("autoSwitch") ? $("autoSwitch").checked : false, minutes:Number($("minutes").value)};
+  const p = {early_reset:$("earlyReset").checked, window_probe:$("windowProbe").checked, oauth_watch:$("oauthWatch").checked, oauth_minutes:Number($("oauthMinutes").value), auto_probe:$("autoProbe").checked, probe_model:model, source:$("source").value, auto:$("auto").checked, auto_switch:$("autoSwitch") ? $("autoSwitch").checked : false, minutes:Number($("minutes").value)};
   try {
     $("savePrefs").disabled = true;
     await api("cockpit-save",p);
@@ -145,4 +158,58 @@ $("syncNow").onclick = async () => {
 setInterval(() => {if (!$("settings").hidden && !document.hidden) loadPrefs();},2000);
 
 
+});
+
+function checkDetails(u) {
+  if (!u.signed || !u.auth) return "";
+  const auth = u.auth;
+  const limit = u.limit;
+  const events = [...auth.history.map(e => ({...e, model:"OAuth"})), ...u.history]
+    .sort((a,b) => b.at-a.at).map(e => "<p>" + esc(prefDate(e.at)) + " · " + esc(e.model) +
+      " · " + esc(probeLabels[e.status] || e.status) + (e.renewed ? " · 已续期" : "") +
+      (e.tokens == null ? "" : " · " + fmt(e.tokens) + " Token") + "</p>").join("");
+  const hint = limit ? "<p>触限 · " + esc(limit.model) + " · " + esc(prefDate(limit.at)) +
+    " · " + esc(limit.code) + ((limit.reset_at || limit.retry_at) ?
+    " · 接口提示 " + esc(prefDate(limit.reset_at || limit.retry_at)) : "") + "</p>" : "";
+  return hint + "<details><summary>授权与验证记录</summary><p>访问令牌到期 " + prefDate(auth.expires) +
+    " · 下次检查 " + prefDate(auth.next) + "</p>" +
+    (u.health === "oauth" ? "" : btn("cockpit-session",u.name,"检查授权")) +
+    (events || "<p>暂无检查记录</p>") + "</details>";
+}
+
+let jobSeq = 0;
+async function scheduled(payload = {}) {
+  const seq = ++jobSeq;
+  try {
+    const result = await api("cockpit-scheduled",payload);
+    if (result.problem) return notice(result.problem);
+    if (seq !== jobSeq) return;
+    $("jobList").replaceChildren(...result.jobs.map(job => {
+      const line = document.createElement("p");
+      line.textContent = [prefDate(job.at), job.name, job.model, probeLabels[job.status] || job.status,
+        job.tokens == null ? "" : fmt(job.tokens) + " Token"].filter(Boolean).join(" · ");
+      if (job.status === "pending") {
+        const cancel = document.createElement("button");
+        cancel.textContent = "取消预约";
+        cancel.onclick = () => scheduled({action:"cancel", id:job.id});
+        line.append(" ",cancel);
+      }
+      return line;
+    }));
+    if (!result.jobs.length) $("jobList").textContent = "暂无预约";
+  } catch(e) { notice(e.message); }
+}
+document.addEventListener("DOMContentLoaded", () => {
+  if (!$("settings")) return;
+  $("test").insertAdjacentHTML("beforeend", `<article style="margin-top:16px">
+    <h3>预约一次模型测试</h3><p>使用上方账号和模型发送固定的简短文本请求，计入套餐用量。不会发送上方提示词或图片。请保持管理服务运行。</p>
+    <div class="row"><input type="datetime-local" aria-label="本地执行时间" id="jobAt"><button id="book">添加预约</button></div>
+    <div id="jobList"></div></article>`);
+  $("book").onclick = () => {
+    const name=$("who").value, model=$("model").value, at=Date.parse($("jobAt").value)/1000;
+    if (!name || !model || !(at>Date.now()/1000)) return notice("请选择账号、模型和未来的执行时间");
+    if (confirm("确认使用 " + name + " 在 " + prefDate(at) + " 调用 " + model + " 一次？将消耗套餐额度。"))
+      scheduled({action:"add",name,model,at});
+  };
+  setInterval(() => { if (!document.hidden && !$("test").hidden) scheduled(); },5000);
 });

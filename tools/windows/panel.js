@@ -6,6 +6,16 @@ async function refresh(){
     const res=await fetch("/state");
     const s=await res.json();
     const active=s.phase==="online", paused=s.phase==="paused";
+    el("snapshot").hidden=active || !s.summary;
+    if (!active && s.summary) {
+      const labels={saved:"凭据已保存",signed_out:"已注销",oauth:"需重新授权",limit:"触限",renew:"待续期",ready:"已恢复",verified:"已验证",stale:"待同步",empty:"额度耗尽",sync_error:"同步异常",checking:"验证中"};
+      el("summary").replaceChildren("采样于 "+new Date(s.summary.at*1000).toLocaleString(),
+        ...s.summary.accounts.map(a=>{
+          const p=document.createElement("p");
+          p.textContent=[a.name,labels[a.health]||a.health,a.calls+" 次",a.tokens+" Token"].join(" · ");
+          return p;
+        }));
+    }
     el("phase").textContent=({online:"控制台已连接",paused:"连接已暂停",waiting:"等待重新连接",connecting:"正在连接控制台",offline:"控制台未连接"})[s.phase];
     el("hint").textContent=active?"关闭此页面不会中断连接。":paused?"已停止尝试连接。点击恢复后立即重试。":
       s.phase==="waiting"?"连续失败 "+s.attempts+" 次，约 "+Math.max(0,s.due-s.now)+" 秒后重试。网络地址变化时会提前尝试。":

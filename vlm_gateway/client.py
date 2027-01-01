@@ -14,13 +14,50 @@ from openai.types.chat import ChatCompletion
 from . import accounts, usage
 
 
+def error_code(exc):
+    body = getattr(exc, "body", None)
+    if isinstance(body, dict):
+        err = body.get("error", body)
+        if isinstance(err, dict):
+            for key in ("code", "type"):
+                if err.get(key) in (
+                    "usage_limit_reached",
+                    "subscription_sharing_usage_limit_exceeded",
+                ):
+                    return err[key]
+    if isinstance(exc, RuntimeError):
+        return str(exc).split(": ")[-1]
+    return getattr(exc, "code", None)
+
+
+def limit_detail(exc, model):
+    """Retain bounded reset hints only, never raw headers or exception text."""
+    now = time.time()
+    result = dict(model=model, at=now, code=error_code(exc))
+    body = getattr(exc, "body", None)
+    body = body if isinstance(body, dict) else {}
+    headers = getattr(getattr(exc, "response", None), "headers", {})
+    for obj in (body.get("error"), body, {"retry_after": headers.get("retry-after")}):
+        if not isinstance(obj, dict):
+            continue
+        for key in ("resets_at", "reset_at", "resets_in_seconds", "retry_after"):
+            try:
+                n = float(obj.get(key))
+            except (ValueError, TypeError, OverflowError):
+                continue
+            relative = key in ("resets_in_seconds", "retry_after")
+            stamp = now + n if relative else n / 1000 if n > 1e12 else n
+            if now < stamp <= now + 32 * 86400:
+                result["retry_at" if relative else "reset_at"] = int(stamp)
+                return result
+    return result
+
+
 def failure_kind(exc):
     status = getattr(exc, "status_code", None) or getattr(
         getattr(exc, "response", None), "status_code", None
     )
-    code = getattr(exc, "code", None)
-    if isinstance(exc, RuntimeError):
-        code = str(exc).split(": ")[-1]
+    code = error_code(exc)
     if code in ("subscription_sharing_usage_limit_exceeded", "usage_limit_reached"):
         return "plan_limit"
     if status == 401 or code == "subscription_sharing_invalid_user":
@@ -122,11 +159,12 @@ class Responses:
         return response
 
     def _events(self, model, items, opts):
-        start = time.monotonic()
         ok = False
         alias = self.client._request_account()
+        start = time.monotonic()
         started = time.time()
         outcome = None
+        detail = None
         metering = None
         try:
 
@@ -158,9 +196,15 @@ class Responses:
                                 or getattr(event, "error", None)
                                 or event
                             )
-                            raise RuntimeError(
+                            failure = RuntimeError(
                                 f"{event.type}: {getattr(error, 'code', None)}"
                             )
+                            failure.body = (
+                                error.model_dump()
+                                if hasattr(error, "model_dump")
+                                else error
+                            )
+                            raise failure
                         ok = True
                         yield event
                         # Drain any remaining SSE frames so httpx can reuse keep-alive connections.
@@ -171,13 +215,17 @@ class Responses:
             raise RuntimeError("Stream ended before response.completed")
         except Exception as exc:
             outcome = failure_kind(exc)
+            if outcome == "plan_limit":
+                detail = limit_detail(exc, model)
             raise
         finally:
             if self.client._track_outcome and (
                 ok or outcome in ("authentication", "plan_limit")
             ):
                 try:
-                    accounts.record_outcome(alias, started, "ok" if ok else outcome)
+                    accounts.record_outcome(
+                        alias, started, "ok" if ok else outcome, detail
+                    )
                 except OSError:
                     warnings.warn("Account status could not be saved.", RuntimeWarning)
             try:

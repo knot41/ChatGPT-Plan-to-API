@@ -4,7 +4,7 @@ import re
 import time
 import uuid
 
-from . import accounts, recovery
+from . import accounts, checks, recovery
 
 last_seen = 0
 DEFAULT = dict(
@@ -13,6 +13,10 @@ DEFAULT = dict(
     minutes=5,
     auto_switch=False,
     auto_probe=False,
+    oauth_watch=False,
+    oauth_minutes=15,
+    early_reset=False,
+    window_probe=False,
     probe_model="",
 )
 
@@ -87,7 +91,7 @@ def evaluate(data, alias, now=None):
     ):
         return info
     sample = entry.get("sample", {}) if valid(user, entry) else {}
-    plan = recovery.forecast(user, sample, now)
+    plan = recovery.forecast(user, sample, now, alias)
     if plan:
         info["forecast"] = plan
     verified = user.get("verified_at", 0)
@@ -146,7 +150,18 @@ def select_best_account(data, now=None, exclude=None):
             _, alias, info = min(verified)
             return alias, info
         return None, None
-    candidates.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    if _prefs(data)["early_reset"]:
+        candidates.sort(
+            key=lambda item: (
+                item[3]["resets"].get("short", float("inf")),
+                item[2] != data["active"],
+                -item[0],
+                -item[1],
+                item[2],
+            )
+        )
+    else:
+        candidates.sort(key=lambda item: (-item[0], -item[1], item[2]))
     _, _, best_alias, best_info = candidates[0]
     return best_alias, best_info
 
@@ -184,6 +199,26 @@ def auto_switch_if_needed(now=None, force=False, recovering=False):
         info = evaluate(data, current, now)
         if info.get("reason") == "authentication":
             raise RuntimeError("Reauthorize the selected account with plan-api login.")
+        if (
+            prefs["early_reset"]
+            and info.get("short", 0) > 0
+            and info.get("week", 0) > 0
+        ):
+            best, other = select_best_account(data, now)
+            if (
+                best
+                and best != current
+                and other["state"] == "ready"
+                and other["resets"].get("short", float("inf"))
+                < info["resets"].get("short", float("inf"))
+            ):
+                accounts.activate(data, best, "auto")
+                return dict(
+                    status="switched",
+                    from_account=current,
+                    account=best,
+                    snapshot=other,
+                )
         if info["state"] != "empty" and (
             not recovering
             or info["state"] == "verified"
@@ -271,6 +306,14 @@ def decorate(users):
     with accounts.registry() as data:
         prefs = _prefs(data)
         for user in users:
+            profile = data["accounts"].get(user["name"], {})
+            user["auth"] = dict(
+                history=profile.get("oauth_history", []),
+                expires=(profile.get("session") or {}).get("expires"),
+                next=checks.next_check(profile, prefs, time.time()),
+            )
+            user["limit"] = profile.get("limit_detail")
+            user["history"] = profile.get("probe_history", [])
             entry = data.get("cockpit", {}).get(user["name"])
             info = evaluate(data, user["name"])
             if user["health"] == "limit" and info["state"] == "ready":
@@ -338,6 +381,10 @@ def snapshot(p, now):
 
 def cockpit(action, p):
     global last_seen
+    if action == "scheduled":
+        return checks.jobs(p)
+    if action == "session":
+        return {"status": checks.check_session(p["name"], manual=True)}
     if action == "probe":
         return recovery.check(p["name"], manual=True)
     now = int(time.time())
@@ -362,6 +409,17 @@ def cockpit(action, p):
                 auto_switch=auto_switch_status(data),
             )
         if action == "save":
+            extras = {
+                k: p.get(k, prefs[k])
+                for k in ("oauth_watch", "early_reset", "window_probe")
+            }
+            interval = p.get("oauth_minutes", prefs["oauth_minutes"])
+            if (
+                any(type(v) is not bool for v in extras.values())
+                or type(interval) is not int
+                or interval not in (5, 10, 15, 30, 60)
+            ):
+                raise ValueError
             auto_sw = p.get("auto_switch", prefs["auto_switch"])
             auto_probe = p.get("auto_probe", prefs["auto_probe"])
             model = p.get("probe_model", prefs["probe_model"])
@@ -385,6 +443,8 @@ def cockpit(action, p):
                 auto=p["auto"],
                 minutes=p["minutes"],
                 auto_switch=auto_sw,
+                oauth_minutes=interval,
+                **extras,
                 auto_probe=auto_probe,
                 probe_model=model,
             )
@@ -451,6 +511,7 @@ def cockpit(action, p):
                 latest = snapshot(p, now)
                 if latest["at"] < entry.get("sample", {}).get("at", 0):
                     raise ValueError
+                recovery.observe(entry, latest, prefs)
                 entry["sample"] = latest
             elif error not in ("match", "cli", "window"):
                 raise ValueError

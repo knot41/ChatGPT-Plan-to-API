@@ -239,6 +239,7 @@ function render() {
           fmt(sum(stats, "total")) +
           " Token</strong></div>" +
           quota(v) +
+          ($("settings") ? checkDetails(v) : "") +
           '<div class="row">' +
           (!active && v.signed
             ? btn("switch", v.name, "设为默认", "primary")
@@ -331,7 +332,7 @@ function tab(id) {
     sec.hidden = sec.id !== id;
   for (const b of document.querySelectorAll("nav button"))
     b.classList.toggle("active", b.dataset.tab === id);
-  if (id === "test") loadModels();
+  if (id === "test") { loadModels(); if ($("settings")) scheduled(); }
 }
 function modal(title, html) {
   $("title").textContent = title;

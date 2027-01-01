@@ -306,7 +306,13 @@ def serve(port, cockpit=False):
         )
         stop = threading.Event()
         if cockpit:
+            from . import checks
             from .recovery import worker
+
+            for task, seconds in ((checks.tick, 2), (checks.sessions, 15)):
+                threading.Thread(
+                    target=checks.worker, args=(stop, task, seconds), daemon=True
+                ).start()
 
             threading.Thread(target=worker, args=(stop,), daemon=True).start()
         try:

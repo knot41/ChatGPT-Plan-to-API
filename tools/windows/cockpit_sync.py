@@ -107,6 +107,26 @@ def wait(seconds, tunnel=None, watch=False):
     return False
 
 
+def summary(data):
+    # Only retain display fields in process memory, never the account payload.
+    return dict(
+        at=int(time.time()),
+        accounts=[
+            dict(
+                name=u["name"],
+                health=u.get("health", "saved"),
+                calls=sum(
+                    r["calls"] for r in data["rows"] if r["account"] == u["name"]
+                ),
+                tokens=sum(
+                    r["total"] or 0 for r in data["rows"] if r["account"] == u["name"]
+                ),
+            )
+            for u in data["accounts"]
+        ],
+    )
+
+
 def jobs(config, port):
     if not config.get("cli"):
         post(port, "status", days=1)
@@ -150,6 +170,7 @@ def supervise(config, launcher=ssh_command, read_jobs=jobs):
         raise ValueError("Choose distinct non-privileged ports")
     command = launcher(config, port)
     panel.start(local, port)
+    snapshot_due = 0
     logging.info("Local panel ready on port %d", local)
     delay = 5
     tasks = {}
@@ -188,6 +209,20 @@ def supervise(config, launcher=ssh_command, read_jobs=jobs):
                         delay = 5
                         failures = 0
                         sync_due(tasks, config.get("cli"), port, work)
+                        if time.monotonic() >= snapshot_due:
+                            snapshot_due = time.monotonic() + 60
+                            try:
+                                panel.state["summary"] = summary(
+                                    post(port, "status", days=7)
+                                )
+                            except (
+                                OSError,
+                                ValueError,
+                                KeyError,
+                                TypeError,
+                                RuntimeError,
+                            ):
+                                logging.warning("Usage summary unavailable")
                     except Exception as exc:
                         failures += 1
                         logging.warning("Heartbeat failed: %s", type(exc).__name__)

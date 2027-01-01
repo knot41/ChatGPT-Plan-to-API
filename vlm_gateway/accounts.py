@@ -151,7 +151,7 @@ def health(user):
     return "saved"
 
 
-def record_outcome(alias, started, outcome):
+def record_outcome(alias, started, outcome, detail=None):
     """Ignore late results from older calls or a previous authorization."""
     with registry() as data:
         user = data["accounts"].get(alias)
@@ -162,6 +162,8 @@ def record_outcome(alias, started, outcome):
         ):
             return
         apply_outcome(user, started, outcome, time.time())
+        if detail:
+            user["limit_detail"] = detail
 
 
 def apply_outcome(user, started, outcome, now):
@@ -169,6 +171,7 @@ def apply_outcome(user, started, outcome, now):
     if outcome == "authentication":
         user["oauth_invalid"] = True
     elif outcome == "plan_limit":
+        user.pop("limit_detail", None)
         user["api_limit_at"] = now
         user["limit_window_start"] = user.get("switched_in_at", 0)
     elif outcome == "ok":
@@ -176,6 +179,7 @@ def apply_outcome(user, started, outcome, now):
         if user.pop("api_limit_at", None):
             user["verified_at"] = now
         user.pop("limit_window_start", None)
+        user.pop("limit_detail", None)
 
 
 def switch(alias):
