@@ -87,7 +87,7 @@ with OpenAI() as client:
 
 ### 账号管理
 
-当前源码支持在「账号管理」调整卡片顺序，v0.3.0 安装包不含此功能。默认按可用状态分组，已触限的账号靠后，已注销或授权失效的账号排在最后。状态依据本地记录判断，排在前面不保证请求一定成功。
+从 v0.4.0 起，可在「账号管理」调整卡片顺序。默认按可用状态分组，已触限的账号靠后，已注销或授权失效的账号排在最后。状态依据本地记录判断，排在前面不保证请求一定成功。
 
 拖动卡片左上角的手柄，或用 Tab 选中手柄后按方向键逐位移动。拖动中按 Esc 可取消。自定义顺序保存在运行控制台的主机上，同一配置下的浏览器刷新后可见。新账号追加到末尾，点击「恢复可用优先」可清除自定义顺序。多个页面同时编辑时，较旧的页面会重新读取已保存的顺序。排序仅影响卡片展示，不改变默认账号、自动切号策略或模型测试的账号选择。
 
@@ -139,7 +139,7 @@ unset PLAN_PROXY_KEY proxy_pid
 普通图片输入可直接使用。需要无损 WebP 转换或 RGB 数组编码时，在 Wheel 下载目录安装 `vision` 扩展。
 
 ```bash
-python -m pip install './chatgpt_plan_to_api-0.3.0-py3-none-any.whl[vision]'
+python -m pip install './chatgpt_plan_to_api-0.4.0-py3-none-any.whl[vision]'
 ```
 
 源码安装可在仓库根目录执行 `python -m pip install -e '.[vision]'`。调用 `client.generate(..., images=paths, lossless_webp=True)` 可尝试将小型 RGB 或 RGBA PNG 转为 WebP。只在解码后像素一致且文件变小时采用。默认保留原图。此选项只影响上传数据量，不保证节省 Token。

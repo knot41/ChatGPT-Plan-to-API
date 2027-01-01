@@ -14,23 +14,29 @@ ChatGPT 订阅账号  →  浏览器授权  →  本地客户端  →  OpenAI Re
 
 > 符合条件的请求消耗授权账号的 ChatGPT 套餐额度。授权不会生成通用 API Key，也不会将订阅额度兑换成 API 平台余额。授权失效或额度不足时，客户端会返回错误，不会自动切换到按量计费的 API Key。
 
+## v0.4.0 新功能
+
+- **账号管理**　拖动卡片或用方向键调整显示顺序，刷新后仍会保留。排序不改变默认账号和调用顺序。
+- **用量分析**　按账号、模型和时段筛选完整历史，导出明细。控制台每天首次读取账本时自动备份，也可按[自定义费率](docs/guide.md#账本备份与可选费用估算)估算费用。
+- **授权与额度**　使用 `plan-api web --cockpit` 可查看授权检查历史、预估重置时间，选择自动切号策略并预约一次模型测试。定期授权检查和自动验证默认关闭。预约测试与模型验证会消耗套餐额度。
+
 ## 安装
 
-**[v0.3.0 更新说明](https://github.com/knot41/ChatGPT-Plan-to-API/releases/tag/v0.3.0)** · [下载 Wheel 安装包](https://github.com/knot41/ChatGPT-Plan-to-API/releases/download/v0.3.0/chatgpt_plan_to_api-0.3.0-py3-none-any.whl) · [下载完整源码 ZIP](https://github.com/knot41/ChatGPT-Plan-to-API/archive/refs/tags/v0.3.0.zip)
+**[v0.4.0 更新说明](https://github.com/knot41/ChatGPT-Plan-to-API/releases/tag/v0.4.0)** · [下载 Wheel 安装包](https://github.com/knot41/ChatGPT-Plan-to-API/releases/download/v0.4.0/chatgpt_plan_to_api-0.4.0-py3-none-any.whl) · [下载完整源码 ZIP](https://github.com/knot41/ChatGPT-Plan-to-API/archive/refs/tags/v0.4.0.zip)
 
-在 Linux 或 WSL 中使用 Python 3.10+。首次授权需要浏览器。以下命令创建虚拟环境并直接从 GitHub 安装 v0.3.0，无需克隆仓库。升级已有环境时，激活该环境后执行最后一行即可。
+在 Linux 或 WSL 中使用 Python 3.10+。首次授权需要浏览器。以下命令创建虚拟环境并直接从 GitHub 安装 v0.4.0，无需克隆仓库。升级已有环境时，激活该环境后执行最后一行即可。
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade https://github.com/knot41/ChatGPT-Plan-to-API/releases/download/v0.3.0/chatgpt_plan_to_api-0.3.0-py3-none-any.whl
+python -m pip install --upgrade https://github.com/knot41/ChatGPT-Plan-to-API/releases/download/v0.4.0/chatgpt_plan_to_api-0.4.0-py3-none-any.whl
 ```
 
-已手动下载 Wheel 时，在下载目录执行 `python -m pip install --upgrade ./chatgpt_plan_to_api-0.3.0-py3-none-any.whl`。安装后运行 `plan-api --help` 检查命令是否可用。
+已手动下载 Wheel 时，在下载目录执行 `python -m pip install --upgrade ./chatgpt_plan_to_api-0.4.0-py3-none-any.whl`。安装后运行 `plan-api --help` 检查命令是否可用。
 
 需要修改代码、运行示例或使用 Windows 辅助程序时，解压完整源码 ZIP。进入含 `pyproject.toml` 的目录，在已激活的虚拟环境中执行 `python -m pip install -e .` 即可以源码方式安装。使用 Cockpit Tools 同步额度时，请一并更新源码中的 [Windows 同步端](docs/cockpit.md)。
 
-> 下文描述当前分支。v0.3.0 发布后新增的账号卡片排序、预约测试、授权检查、备用账号验证、重置时间预估、账号健康提示、模型筛选、完整历史趋势、账本备份和本地费率估算需从当前分支安装。在仓库根目录执行 `python -m pip install -e .`。已发布版本的说明见 [v0.3.0 使用指南](https://github.com/knot41/ChatGPT-Plan-to-API/blob/v0.3.0/docs/guide.md)。
+> **从 v0.3.0 升级**　更新安装包后，重启正在运行的控制台、HTTP 服务和 Python 客户端。使用 Windows 连接面板时，请保留本机配置并更新完整源码中的 `tools/windows`。
 
 ## 快速开始
 
@@ -114,7 +120,7 @@ plan-api web
 | 页面 | 用途 |
 | --- | --- |
 | 账号管理 | 添加、切换或注销账号，拖动卡片排序，查看授权与同步状态、最近一次调用和默认账号切换记录 |
-| 模型测试 | 选择账号和模型，发送文本或多张图片，查看回复、耗时和 Token 数 |
+| 模型测试 | 选择账号和模型，发送文本或多张图片，查看回复、耗时和 Token 数。启用 `--cockpit` 后可预约简短测试 |
 | 用量概览 | 按账号、模型和时段筛选趋势及明细，导出 CSV，可选按本地费率估算费用 |
 | 系统设置（`--cockpit`） | 配置授权检查、额度同步、切号顺序和窗口验证 |
 
